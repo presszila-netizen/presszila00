@@ -1,0 +1,48 @@
+import {context} from '../team-context';
+import {verifyTeam} from '../../../domain/verify-team';
+import {dashboardCharts} from '../../../domain/dashboard-charts';
+import {privateFiles} from '../../../server/database';
+import {append,readBooks} from '../../../domain/store';
+import {financials,openAmount,type Fields} from '../../../domain/books';
+import {buildReport} from '../../../domain/report-center';
+import {listReports,defaultOptions} from '../../../domain/report-catalog';
+import {cellText} from '../../../domain/files/table';
+import {database,failure,json,verifyOrigin} from '../common';
+export const dynamic='force-dynamic';
+// Fixed, isolated acceptance fixtures. This endpoint never accepts a workspace, record or amount.
+export async function POST(req:Request){try{
+  verifyOrigin(req);await context(req,'owner');const db=database(),scope='system/isolated-acceptance-v1',date='2025-09-03';
+  const op=(revision:number,kind:string,fields:Fields,key:string)=>append(db,scope,{revision,kind,requestId:key,fields:{date,...fields}});
+  await op(0,'setup',{currency:'USD',title:'Fictional acceptance books',samples:true},'fixture-setup-v1');
+  await op(1,'receipt',{target:'fixture-setup-v1-invoice',account:'fixture-setup-v1-a2',amount:'300.00',fee:'12.00',reference:'Fictional remittance'},'fixture-payment-v1');
+  await op(1,'receipt',{target:'fixture-setup-v1-invoice',account:'fixture-setup-v1-a2',amount:'300.00',fee:'12.00',reference:'Fictional remittance'},'fixture-payment-v1');
+  await op(2,'bill',{party:'fixture-setup-v1-supplier',currency:'USD',amount:'50.00',category:'Publication fees',title:'Fictional publication cost',due:date},'fixture-bill-v1');
+  await op(3,'bill-payment',{target:'fixture-bill-v1',account:'fixture-setup-v1-a2',amount:'50.00',reference:'Fictional settlement'},'fixture-settle-v1');
+  const snapshot=await readBooks(db,scope),s=financials(snapshot.events);
+  if(snapshot.revision!==4||s.cash!==23800n||s.ar!==0n||s.ap!==0n||s.income!==30000n||s.expenses!==6200n||s.assets!==s.liabilities+s.equity||openAmount(snapshot.events,snapshot.events.find(e=>e.kind==='invoice')!)!==0n)throw Error('Financial checks failed');
+  const transactionScope='system/sales-expenses-v2';
+  const save=(revision:number,kind:string,fields:Fields,requestId:string)=>append(db,transactionScope,{revision,kind,requestId,fields:{date,...fields}});
+  await save(0,'setup',{currency:'USD',title:'Fictional sales and costs'},'register-setup');
+  await save(1,'client',{title:'Fictional client'},'register-client');
+  await save(2,'campaign',{title:'Fictional campaign'},'register-campaign');
+  await save(3,'expense-category',{title:'Fictional delivery category'},'register-category');
+  await save(4,'expense',{account:'register-setup-a0',billTo:'register-client',campaign:'register-campaign',splits:[{amount:'30.00',category:'Fictional delivery category'},{amount:'20.00',category:'Software'}],tags:'fictional',taxReview:true},'register-expense');
+  await save(5,'sale',{account:'register-setup-a0',party:'register-client',campaign:'register-campaign',splits:[{amount:'60.00',category:'Branding'},{amount:'20.00',category:'Other services'}]},'register-sale');
+  await save(6,'charge-client',{target:'register-expense',due:date,confirmed:true},'register-rebill');
+  const v2=await save(6,'charge-client',{target:'register-expense',due:date,confirmed:true},'register-rebill'),totals=financials(v2.events);
+  const cost=v2.events.find(e=>e.id==='register-expense');
+  if(v2.revision!==7||totals.cash!==3000n||totals.ar!==5000n||totals.expenses!==5000n||totals.income!==13000n||totals.assets!==totals.liabilities+totals.equity||cost?.splits?.length!==2||!v2.events.some(e=>e.billedExpense===cost.id))throw Error('Sales and expense checks failed.');
+  const charts=dashboardCharts(v2.events,date,12),costs=charts.groups.map(g=>g.amount);
+  if(charts.net!==5000n||costs.length!==2||costs[0]!==3000n||costs[1]!==2000n||charts.monthly[0].amount!==13000n||charts.monthly[0].entries.length!==2)throw Error('Dashboard chart verification failed.');
+  if(!privateFiles)throw Error('Missing storage');
+  const key='system-verification/book-probe-v1.txt',expected='PRESSZILA isolated storage verification v1';
+  await privateFiles.put(key,expected);const file=await privateFiles.get(key);
+  if(!file||await file.text()!==expected)throw Error('Private storage readback failed');
+  const options=defaultOptions(date,date),built=listReports.map(r=>buildReport(snapshot.events,r.key,{...options,columns:'Monthly'}));
+  const figure=(title:string,label:string)=>{const row=built.find(r=>r.title===title)?.rows.find(r=>r.includes(label));return row?cellText(row[row.length-1]):'';};
+  const reportProfit=figure('Income statement','Net income'),reportedCash=figure('Cash flow statement','Closing cash'),reportExpenses=figure('Expense summary','Total expenses');
+  if(reportProfit!=='238.00'||reportedCash!=='238.00'||reportExpenses!=='62.00'||figure('Balance sheet','Total assets')!==figure('Balance sheet','Total liabilities and equity'))throw Error('Report checks failed.');
+  if(!process.env.PRESSZILA_BOOKS_OWNER_EMAIL)throw Error('Workspace owner configuration missing.');
+  const team=await verifyTeam(db);
+  return json({result:'passed',team,chartExpenses:'50.00',chartRevenue:'130.00',chartCategories:costs.length,reportCount:built.length,reportProfit,reportedCash,reportExpenses,currency:'USD',invoiced:'300.00',processingFee:'12.00',supplierCost:'50.00',cash:'238.00',remainingReceivable:'0.00',remainingPayable:'0.00',idempotentReplay:true,storageReadback:true,splitExpense:'50.00',paidSale:'80.00',billedToClient:'50.00'});
+}catch(e){return failure(e);}}

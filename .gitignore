@@ -3,3 +3,8 @@ node_modules/
 data/*.db
 npm-debug.log*
 .DS_Store
+
+dist/
+github-pages/
+accounts/.next/
+*.tsbuildinfo
