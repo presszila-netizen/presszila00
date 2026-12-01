@@ -1,0 +1,34 @@
+import {databaseConnection} from '../../server/database';
+import { BookError } from '../../domain/books';
+export const security={'Cache-Control':'private, no-store, max-age=0','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
+export const json=(value:unknown,status=200)=>Response.json(value,{status,headers:security});
+export function database(){
+  return databaseConnection;
+}
+export function verifyOrigin(req:Request){
+  const origin=req.headers.get('origin');
+  let allowed=false;
+  try {
+    const url=new URL(origin??'');
+    const configured=process.env.PRESSZILA_PUBLIC_ORIGIN;
+    allowed=url.origin===origin&&(configured?url.origin===configured:(url.protocol==='https:'||url.protocol==='http:')&&url.host===req.headers.get('host'));
+  } catch { /* A missing or malformed origin cannot submit changes. */ }
+  if(!allowed)throw new BookError('Open the form on this site and try again.',403);
+}
+export async function limitedBody(req:Request,limit:number){
+  if(Number(req.headers.get('content-length')||0)>limit)throw new BookError('The upload is too large.',413);
+  const reader=req.body?.getReader();if(!reader)throw new BookError('Request body required.');
+  const chunks:Uint8Array[]=[];let size=0;
+  for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;
+    if(size>limit){await reader.cancel();throw new BookError('The upload is too large.',413);}chunks.push(part.value);}
+  const data=new Uint8Array(size);let offset=0;for(const piece of chunks){data.set(piece,offset);offset+=piece.length;}return data;
+}
+export function failure(error:unknown){
+  if(error instanceof BookError)return json({error:error.message},error.status);
+  if(error instanceof SyntaxError)return json({error:'Invalid form data.'},400);
+  // Business validation errors originate in the shared accounting library. Never expose database errors.
+  if(error instanceof Error&&/^(Functional amount|Journal must|Original amount|At least two|Amount exceeds|Rate must |Invalid account, currency)/.test(error.message))
+    return json({error:'These amounts and rates do not produce a balanced entry. Check the currencies and exchange rates.'},422);
+  console.error('Company operation failed',{type:error instanceof Error?error.name:'unknown'});
+  return json({error:'The complete operation could not be verified. Refresh and retry with the same details.'},503);
+}
