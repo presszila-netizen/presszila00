@@ -10,6 +10,11 @@ async function connect(){
   if(!host||!port||!database||!user||!password)
     throw new BookError('Enable the managed MySQL database for this GoDaddy app before opening the books.',503);
   const pool=createPool({host,port:Number(port),database,user,password,charset:'utf8mb4',connectionLimit:5,
+    ssl: {
+      rejectUnauthorized: true,
+      verifyIdentity: true,
+      ca: process.env.DB_SSL_CA?.replace(/\\n/g, '\n'),
+    },
     flags:['-FOUND_ROWS'],connectTimeout:8000,waitForConnections:true,queueLimit:48});
   try { for(const sql of schema) await pool.query(sql); return pool; }
   catch(error){ await pool.end(); throw error; }
