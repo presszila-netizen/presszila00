@@ -1,5 +1,4 @@
 'use client';
-import {accountsPath} from '../path.mjs';
 import {useCompanyBooks} from './company-books';
 import {bookUrl} from '../domain/workspace-mode';
 import {minimumLength,creationHint} from '../domain/password-rule';
@@ -11,8 +10,8 @@ import {TeamRoster} from './team-roster';
 const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Karachi',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
 const stamp=(value:number)=>clock.format(new Date(value*1000));
 function duration(seconds:number){const h=Math.floor(seconds/3600),m=Math.floor((seconds%3600)/60);return h?h+' hr '+m+' min':m?m+' min '+seconds%60+' sec':seconds+' sec';}
-async function request<T>(path:string,body?:Record<string,unknown>):Promise<T>{
-  const r=await fetch(accountsPath('/api/team/')+path,{cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
+async function request<T>(path:string,body?:Record<string,unknown>,company=false):Promise<T>{
+  const r=await fetch(bookUrl('/api/team/'+path,company),{cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});
   const d=await r.json();if(!r.ok)throw Error(d&&typeof d==='object'&&'error' in d&&typeof d.error==='string'?d.error:'Could not load team access.');return d as T;
 }
 export function TeamSettings({strict=false}:{strict?:boolean}={}){
@@ -28,7 +27,7 @@ export function TeamSettings({strict=false}:{strict?:boolean}={}){
   const refreshHistory=()=>{setLoaded(false);setNext('');setError('');setRefresh(v=>v+1);};
   const change=async(action:string,address:string,fields:Record<string,string|boolean>={})=>{
     if(busy)return false;setBusy(true);setError('');setNote('');setLink('');
-    try{const d=await request<{members:TeamMember[];setup?:{token:string;expires:number}}>(bookUrl('members',company),{action,memberKey:address,...fields});setMembers(d.members);
+    try{const d=await request<{members:TeamMember[];setup?:{token:string;expires:number}}>('members',{action,memberKey:address,...fields},company);setMembers(d.members);
       if(d.setup){setLink(window.location.origin+bookUrl('/activate',company)+'#invite='+d.setup.token);setNote('Share this private setup link directly with '+address+'. It can be used once, until '+stamp(d.setup.expires)+' (Karachi).');}
       else if(action==='create')setNote('User created. Give them the app link, username and the password you set. They can sign in now.');
       else if(action==='set-login')setNote('New login saved. Give the updated details to the partner.');
