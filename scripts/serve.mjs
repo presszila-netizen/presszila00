@@ -7,6 +7,16 @@ const port = Number(process.env.PORT || 3000);
 let handleAccounts;
 const server = http.createServer((request, response) => {
   const path = (request.url || '/').split('?', 1)[0];
+  if (path === '/' && (request.method === 'GET' || request.method === 'HEAD')) {
+    const hostHeaders = [request.headers.host, request.headers['x-forwarded-host']];
+    const accountsHost = hostHeaders.some(header =>
+      typeof header === 'string' && header.split(',')[0].trim().split(':')[0].toLowerCase() === 'accounts.presszila.com'
+    );
+    if (accountsHost) {
+      response.writeHead(302, { Location: accountsBasePath + '/admin', 'Cache-Control': 'no-store' });
+      return response.end();
+    }
+  }
   if (handleAccounts && (path === accountsBasePath || path.startsWith(accountsBasePath + '/'))) {
     return handleAccounts(request, response).catch(() => {
       console.error('Accounts could not handle the request.');
