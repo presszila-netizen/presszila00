@@ -29,6 +29,13 @@ export function failure(error:unknown){
   // Business validation errors originate in the shared accounting library. Never expose database errors.
   if(error instanceof Error&&/^(Functional amount|Journal must|Original amount|At least two|Amount exceeds|Rate must |Invalid account, currency)/.test(error.message))
     return json({error:'These amounts and rates do not produce a balanced entry. Check the currencies and exchange rates.'},422);
-  console.error('Company operation failed',{type:error instanceof Error?error.name:'unknown'});
+  // Driver messages and stacks can contain SQL, hostnames, or connection details.
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  const errno = error instanceof Error && 'errno' in error ? error.errno : undefined;
+  console.error('Company operation failed', {
+    type: error instanceof Error ? error.name : 'unknown',
+    code: typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? code : undefined,
+    errno: typeof errno === 'number' && Number.isSafeInteger(errno) ? errno : undefined,
+  });
   return json({error:'The complete operation could not be verified. Refresh and retry with the same details.'},503);
 }
