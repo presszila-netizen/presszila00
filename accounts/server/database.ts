@@ -1,3 +1,5 @@
+import {lookup, reverse} from 'node:dns/promises';
+import {connect as connectSocket, isIP, BlockList} from 'node:net';
 import {createPool,type Pool,type PoolConnection,type ResultSetHeader,type RowDataPacket} from 'mysql2/promise';
 import {schema} from './schema';
 import {BookError} from '../domain/books';
@@ -5,11 +7,48 @@ import {BookError} from '../domain/books';
 type Argument=string|number|null|Buffer;
 type Executor=Pool|PoolConnection;
 let ready:Promise<Pool>|undefined;
+// The TCP destination stays pinned to DB_HOST even when the certificate
+// identifies an internal DNS service rather than its address.
+async function databaseEndpoint(host: string, port: number) {
+  const domain = process.env.PRESSZILA_DB_TLS_DOMAIN?.trim().toLowerCase().replace(/\.$/, '');
+  const family = isIP(host);
+  if (!domain || !family) return {host};
+
+  const addressType = family === 6 ? 'ipv6' : 'ipv4';
+  const endpoint = new BlockList();
+  endpoint.addAddress(host, addressType);
+  async function resolvesToEndpoint(name: string) {
+    const addresses = await lookup(name, {family, all: true}).catch(() => []);
+    return addresses.some(record => endpoint.check(record.address, addressType));
+  }
+
+  let name = domain;
+  if (!await resolvesToEndpoint(name)) {
+    const aliases = await reverse(host).catch(() => []);
+    let verified = '';
+    for (const alias of aliases) {
+      const candidate = alias.toLowerCase().replace(/\.$/, '');
+      if (candidate.endsWith('.' + domain) && await resolvesToEndpoint(candidate)) {
+        verified = candidate;
+        break;
+      }
+    }
+    if (!verified) {
+      throw Object.assign(new Error('Private DNS did not confirm a database TLS name.'), {
+        code: 'DB_TLS_NAME_UNCONFIRMED',
+      });
+    }
+    name = verified;
+  }
+  return {host: name, stream: () => connectSocket({host, port, keepAlive: true, noDelay: true})};
+}
+
 async function connect(){
   const {DB_HOST:host,DB_PORT:port,DB_NAME:database,DB_USER:user,DB_PASSWORD:password}=process.env;
   if(!host||!port||!database||!user||!password)
     throw new BookError('Enable the managed MySQL database for this GoDaddy app before opening the books.',503);
-  const pool=createPool({host,port:Number(port),database,user,password,charset:'utf8mb4',connectionLimit:5,
+  const endpoint = await databaseEndpoint(host, Number(port));
+  const pool=createPool({...endpoint,port:Number(port),database,user,password,charset:'utf8mb4',connectionLimit:5,
     ssl: {
       rejectUnauthorized: true,
       verifyIdentity: true,
