@@ -1,3 +1,4 @@
+import type {PeerCertificate} from 'node:tls';
 import {databaseConnection} from '../../server/database';
 import { BookError } from '../../domain/books';
 export const security={'Cache-Control':'private, no-store, max-age=0','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
@@ -34,6 +35,21 @@ function handshakeReason(message: string): string {
   if (/ECONNRESET|socket hang up|disconnected before secure TLS connection/i.test(message)) return 'connection-closed';
   return 'unclassified';
 }
+// Read only identity fields from Node's TLS error. Never log the entire
+// certificate, connection options, error message, or connection string.
+function tlsLogDetails(error: Error & { host?: string; cert?: PeerCertificate }) {
+  const tlsReason = handshakeReason(error.message);
+  if (tlsReason !== 'hostname-mismatch') return {tlsReason};
+
+  const safeName = (name: unknown) =>
+    typeof name === 'string' && /^(?:\*\.)?[a-zA-Z0-9_.:%-]{1,253}$/.test(name) ? name : undefined;
+  const san = error.cert?.subjectaltname;
+  const certificateNames = san
+    ? san.split(', ').filter(value => /^(?:DNS:|IP Address:)/.test(value))
+        .map(value => safeName(value.replace(/^(?:DNS:|IP Address:)/, ''))).filter(Boolean).slice(0, 12)
+    : [safeName(error.cert?.subject?.CN)].filter(Boolean);
+  return {tlsReason, configuredHost: safeName(process.env.DB_HOST), checkedHost: safeName(error.host), certificateNames};
+}
 export function failure(error:unknown){
   if(error instanceof BookError)return json({error:error.message},error.status);
   if(error instanceof SyntaxError)return json({error:'Invalid form data.'},400);
@@ -46,7 +62,7 @@ export function failure(error:unknown){
   console.error('Company operation failed', {
     type: error instanceof Error ? error.name : 'unknown',
     code: typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? code : undefined,
-    ...(code === 'HANDSHAKE_SSL_ERROR' && error instanceof Error ? { tlsReason: handshakeReason(error.message) } : {}),
+    ...(code === 'HANDSHAKE_SSL_ERROR' && error instanceof Error ? tlsLogDetails(error) : {}),
     errno: typeof errno === 'number' && Number.isSafeInteger(errno) ? errno : undefined,
   });
   return json({error:'The complete operation could not be verified. Refresh and retry with the same details.'},503);
