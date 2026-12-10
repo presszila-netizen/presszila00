@@ -22,6 +22,7 @@ import {TransactionEntry} from './transaction-entry';
 import {BookSearch} from './book-search';
 import {TransactionRegister} from './transaction-register';
 import {Dashboard} from './dashboard';
+import {paymentExpenseGroup,paymentExpenseParts} from '../domain/payment-expenses';
 import {Records,RecordDetail,DataTable} from './records';
 const pages=['Dashboard','Clients','Campaigns','Sales','Invoices','Payments','Expenses','Categories','Suppliers','Accounts','Reconciliation','Partners','Reports','Documents','Settings'];
 const groups:Record<string,{actions:string[];kinds:string[];description:string}>={
@@ -129,6 +130,7 @@ export function Workspace({member,loginUpdated,signOut,onSessionLost,openingLogo
       const builtIn=categoryOptions([],sale).filter(c=>!customized.has(c.value));
       return <section className="panel" key={kind}><div className="panel-head"><div><h2>{sale?'Income categories':'Expense categories'}</h2><p>Categories can be grouped under a parent category.</p></div>{!viewer&&<button className="secondary" onClick={()=>launch(kind)}>{actions[kind]}</button>}</div>
         <Records events={events} rows={custom} onAction={launch} empty="No custom categories yet."/>
+        {!sale&&<details className="numbers"><summary>{paymentExpenseGroup}</summary><ul>{paymentExpenseParts.map(part=><li key={part.code}>{part.label}</li>)}</ul><small>Amounts are added from sales and payments.</small></details>}
         {builtIn.length>0&&<details className="numbers"><summary>Built-in categories</summary><div className="record-list">{builtIn.map(c=><div className="category-default" key={c.value}><span>{c.label}</span>{!viewer&&<button type="button" className="secondary" aria-label={'Manage '+c.label} disabled={busy} onClick={async()=>{const id=await save(kind,{date:today(),title:c.value,defaultCategory:c.value},undefined,true);if(id)launch('manage-record',id);}}>Manage</button>}</div>)}</div></details>}
       </section>;
     })}</>}

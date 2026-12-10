@@ -1,6 +1,7 @@
 import {accountKind,accountName,asCurrency,balance,cashCode,categoryLabel,financials,openAmount,workspaceCurrency,type Event} from './books';
 import {formatMinor,type Currency} from './accounting/money';
 import type {Cell,ReportTable} from './files/table';
+import {paymentExpenseGroup} from './payment-expenses';
 const cell=(n:string|bigint,c:Currency):Cell=>({decimal:formatMinor(BigInt(n),c)});
 export const saleKinds=['sale','invoice','receipt','advance','apply-advance','credit','refund'];
 export const expenseKinds=['expense','bill','bill-payment','partner-expense'];
@@ -32,7 +33,7 @@ export function registerTable(all:Event[],rows:Event[],title:string,range:string
   for(const item of deductions){
     const key=item.label+'-'+item.currency,tally=totals.get(key)??{kind:item.label,c:item.currency,n:0n};
     tally.n+=item.amount;totals.set(key,tally);
-    result.rows.push([item.event.date,item.label,item.event.number??item.event.title,all.find(r=>r.id===item.event.party)?.title??'',item.label,item.currency,cell(item.amount,item.currency)]);
+    result.rows.push([item.event.date,item.label,item.event.number??item.event.title,all.find(r=>r.id===item.event.party)?.title??'',paymentExpenseGroup+' / '+item.label,item.currency,cell(item.amount,item.currency)]);
   }
   for(const {kind,c,n} of totals.values())result.rows.push(['',typeLabel(kind),'Subtotal','','',c,cell(n,c)]);
   return result;

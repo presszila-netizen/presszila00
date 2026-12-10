@@ -2,8 +2,9 @@ import {accountKind,accountName,type Event} from './books';
 import {divideRoundHalfEven} from './accounting/money';
 import {signed} from './report-data';
 import {isAudit} from './record-changes';
+import {isPaymentExpense,paymentExpenseGroup} from './payment-expenses';
 
-export type ChartEntry={id:string;date:string;name:string;account:string;amount:bigint};
+export type ChartEntry={id:string;date:string;name:string;account:string;accountCode?:string;amount:bigint};
 type DateRange={from:string;to:string};
 
 function monthRange(asOf:string,monthsAgo:number):DateRange{
@@ -28,14 +29,15 @@ export function dashboardCharts(events:Event[],asOf:string,expenseMonths:number)
     for(const [code,amount] of perAccount){
       if(code==='revenue'||code.startsWith('income/')||code==='sales-credits')earned-=amount;
       if(amount!==0n&&e.date>=expenseRange.from&&accountKind(code)==='Expense'){
-        const rows=expenses.get(code)??[];
-        rows.push({id:e.id,date:e.date,name:e.number??e.title,account:accountName(events,code),amount});
-        expenses.set(code,rows);
+        const group=isPaymentExpense(code)?paymentExpenseGroup:code;
+        const rows=expenses.get(group)??[];
+        rows.push({id:e.id,date:e.date,name:e.number??e.title,account:accountName(events,code),accountCode:code,amount});
+        expenses.set(group,rows);
       }
     }
     if(earned!==0n)sales.push({id:e.id,date:e.date,name:e.number??e.title,account:'',amount:earned});
   }
-  const categories=[...expenses].map(([key,entries])=>({key,label:entries[0].account,entries,amount:total(entries)}))
+  const categories=[...expenses].map(([key,entries])=>({key,label:key===paymentExpenseGroup?paymentExpenseGroup:entries[0].account,entries,amount:total(entries)}))
     .sort((a,b)=>a.amount===b.amount?a.key.localeCompare(b.key):a.amount>b.amount?-1:1);
   const positive=categories.filter(c=>c.amount>0n);
   const groups=positive;

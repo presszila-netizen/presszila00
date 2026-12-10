@@ -6,6 +6,7 @@ import {changeStamp,editValues,projectRecords} from '../accounts/domain/record-c
 import {paymentDeductions} from '../accounts/domain/reports';
 import {buildReport} from '../accounts/domain/report-center';
 import {defaultOptions} from '../accounts/domain/report-catalog';
+import {paymentExpenseGroup,paymentExpenseParts} from '../accounts/domain/payment-expenses';
 
 const date='2026-08-05';
 function books(){
@@ -75,22 +76,43 @@ test('sale deductions preserve gross income and show the net cash and costs',()=
   assert.equal(sale.journal?.find(l=>l.account_id==='payment-tax')?.functional_minor,'2500');
   assert.equal(editValues(sale,b.events).paymentTax,'25.00');
   const report=buildReport(b.events,'Expense register',defaultOptions('2026-08-01','2026-08-31'));
-  assert.ok(report.rows.some(row=>row.includes('Payment tax')&&JSON.stringify(row).includes('25.00')));
+  assert.ok(report.rows.some(row=>row.includes('Payment deductions / Payment tax')&&JSON.stringify(row).includes('25.00')));
   assert.throws(()=>b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',paymentTax:'500'}),/less than/);
 });
 
-test('dashboard lists tax and fees separately when there are many expense categories',()=>{
+test('dashboard groups tax, fees and charges under one expense with separate details',()=>{
   const b=books();
   const categories=['Publication fees','Writers and editors','Design and freelancers','Campaign delivery','Software','Marketing','Hosting','Payroll'];
   for(const [index,category] of categories.entries())
     b.save('expense',{date,account:b.bank.id,amount:String(100-index*10),category});
-  b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',fee:'3',paymentTax:'2'});
+  b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',fee:'3',paymentTax:'2',additionalCharges:'1'});
   const chart=dashboardCharts(b.events,'2026-12-10',12);
-  assert.equal(chart.groups.length,10);
-  assert.ok(chart.groups.some(group=>group.key==='payment-tax'&&group.amount===200n));
-  assert.ok(chart.groups.some(group=>group.key==='fees'&&group.amount===300n));
+  assert.equal(chart.groups.length,9);
+  const group=chart.groups.find(item=>item.key===paymentExpenseGroup)!;
+  assert.equal(group.amount,600n);
+  assert.deepEqual(paymentExpenseParts.map(part=>group.entries.filter(row=>row.accountCode===part.code).reduce((sum,row)=>sum+row.amount,0n)),[300n,200n,100n]);
   assert.ok(!chart.groups.some(group=>group.key==='other'));
   assert.equal(chart.groups.reduce((sum,group)=>sum+group.amount,0n),chart.positiveTotal);
+  const options=defaultOptions('2026-08-01','2026-08-31');
+  const expenses=buildReport(b.events,'Expense summary',options);
+  assert.ok(expenses.rows.some(row=>row.includes('Payment deductions')));
+  assert.ok(expenses.rows.some(row=>JSON.stringify(row).includes('Payment taxes')));
+  const profit=buildReport(b.events,'Profit and loss',options);
+  assert.ok(profit.rows.some(row=>row.includes('Payment deductions total')&&JSON.stringify(row).includes('6.00')));
+  const expenseTotal=profit.rows.find(row=>row.includes('Total operating expenses'));
+  assert.ok(expenseTotal&&JSON.stringify(expenseTotal).includes('526.00'));
+});
+
+test('correcting a payment updates the parent and avoids counting the reversal twice',()=>{
+  const b=books();
+  const sale=b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',fee:'10',paymentTax:'25',additionalCharges:'5'});
+  const original=editValues(sale,b.events);
+  b.save('correct-entry',{date,target:sale.id,expected:changeStamp(sale),reason:'Correct tax',values:{...original,paymentTax:'20'}});
+  const chart=dashboardCharts(b.events,'2026-12-10',12);
+  const group=chart.groups.find(item=>item.key===paymentExpenseGroup)!;
+  assert.equal(group.amount,3500n);
+  assert.equal(financials(b.events).expenses,3500n);
+  assert.equal(group.entries.filter(row=>row.accountCode==='payment-tax').reduce((sum,row)=>sum+row.amount,0n),2000n);
 });
 
 test('invoice payment settles gross without posting revenue twice',()=>{

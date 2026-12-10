@@ -44,7 +44,12 @@ body{background:var(--back)}.sidebar{background:#fff;color:var(--ink);border-rig
 .revenue-track{height:.44rem;width:100%;background:#dee8f4;border-radius:4px;margin:.25rem 0;display:block}.revenue-track i{display:block;height:100%;background:#3979d5;border-radius:inherit}
 .revenue-change{font-weight:650;font-size:.89rem}.revenue-change[data-sign=up]{color:#087150}.revenue-change[data-sign=down]{color:#aa354c}
 .insight-entries{border-top:1px solid #dce5ef;margin-top:1rem;padding-top:1rem}.insight-entries header,.insight-entries li{display:flex;align-items:center;justify-content:space-between;gap:1rem}.insight-entries header div,.insight-entries li div{display:grid;gap:.25rem;min-width:0}
+.payment-breakdown{display:grid;gap:.55rem;margin:.9rem 0;padding:.8rem;border-radius:.6rem;background:#f5f8fe}
+.payment-breakdown div{display:flex;justify-content:space-between;gap:1rem}
+.payment-breakdown dt,.payment-breakdown dd{margin:0;font-size:.85rem}
+.payment-breakdown dd{font-weight:650;font-variant-numeric:tabular-nums}
 .insight-entries ul{list-style:none;padding:0;margin:.4rem 0}.insight-entries li{padding:.5rem 0;border-bottom:1px solid #e5ebf2}.entry-title{border:0;padding:.4rem 0;background:transparent;color:#2559a6;text-align:left;font:inherit;font-weight:650;overflow-wrap:anywhere;cursor:pointer}
+.insight-entries li>strong{white-space:nowrap;font-variant-numeric:tabular-nums}
 @media(max-width:800px){.revenue-strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:550px){.expense-composition{grid-template-columns:minmax(0,1fr);gap:.6rem}.donut-frame{max-width:185px}.insight-period{flex-direction:column;gap:.15rem;align-items:flex-start}.insight-panel h2{align-items:flex-start}.revenue-strip button{padding:.75rem}.insight-panel .panel-head{flex-wrap:wrap}}
 .team-login{display:grid;gap:.8rem}.team-login a{display:inline-block;margin-top:.6rem}.side-end{display:grid;gap:.45rem}.side-end small{overflow-wrap:anywhere}

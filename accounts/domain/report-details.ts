@@ -5,6 +5,7 @@ import type {Cell} from './files/table';
 import {formatMinor} from './accounting/money';
 import {invoiceView} from './invoice-view';
 import type {ReportOptions} from './report-catalog';
+import {isPaymentExpense,paymentExpenseGroup} from './payment-expenses';
 
 export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOptions,title:string):ReportResult{
   const base=workspaceCurrency(all),byId=new Map(all.map(e=>[e.id,e])),person=(id?:string)=>byId.get(id??'')?.title??'';
@@ -26,8 +27,9 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
       const source=byId.get(e.target??''),category=accountName(all,l.account_id);
       const client=person(e.billTo??(e.party&&byId.get(e.party)?.kind==='client'?e.party:undefined)??source?.billTo);
       const vendor=e.party&&byId.get(e.party)?.kind==='supplier'?person(e.party):'';
-      const key=o.group==='Category'?category:o.group==='Client'?client||'No client assigned':vendor||'No supplier assigned';
-      const list=group.get(key)??[];list.push({e,label:e.title,who:[client,vendor].filter(Boolean).join(' / ')||'—',original:l.currency+' '+formatMinor(BigInt(l.amount_minor)*(l.side==='debit'?1n:-1n),l.currency),amount:signed(l)});group.set(key,list);
+      const payment=isPaymentExpense(l.account_id);
+      const key=o.group==='Category'?(payment?paymentExpenseGroup:category):o.group==='Client'?client||'No client assigned':vendor||'No supplier assigned';
+      const list=group.get(key)??[];list.push({e,label:payment?category+' · '+e.title:e.title,who:[client,vendor].filter(Boolean).join(' / ')||'—',original:l.currency+' '+formatMinor(BigInt(l.amount_minor)*(l.side==='debit'?1n:-1n),l.currency),amount:signed(l)});group.set(key,list);
     }
     let total=0n;const sources:Event[]=[];
     for(const [key,rows] of [...group].sort(([a],[b])=>a.localeCompare(b))){section(key);let sum=0n;
@@ -88,7 +90,7 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
     if(name==='Expense register'){
       const deductionTotals=new Map<string,{label:string;currency:typeof base;amount:bigint;events:Event[]}>();
       for(const item of paymentDeductions(all,period)){
-        row([item.event.date,item.label,item.event.number??item.event.title,person(item.event.party),item.currency,decimal(item.amount,item.currency)],[item.event]);
+        row([item.event.date,paymentExpenseGroup+' / '+item.label,item.event.number??item.event.title,person(item.event.party),item.currency,decimal(item.amount,item.currency)],[item.event]);
         const key=item.label+' '+item.currency,total=deductionTotals.get(key)??{label:item.label,currency:item.currency,amount:0n,events:[]};
         total.amount+=item.amount;total.events.push(item.event);deductionTotals.set(key,total);
       }
