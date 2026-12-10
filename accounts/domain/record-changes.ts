@@ -40,9 +40,11 @@ const quote=(e:Event,account:string)=>e.journal?.find(l=>l.account_id===account)
 export function editValues(e:Event,all:Event[]):Fields{
   const c=e.currency??'USD',amt=(n:string|undefined,currency:Currency=c)=>n===undefined?'':formatMinor(BigInt(n),currency);
   const sourceCode='cash/'+e.account,destCode='cash/'+e.destination,source=e.journal?.find(l=>l.account_id===sourceCode),dest=e.journal?.find(l=>l.account_id===destCode);
+  const income=e.journal?.find(l=>l.account_id.startsWith('income/'));
+  const deductionCurrency=e.kind==='sale'?c:source?.currency??c;
   const fields:Fields={date:e.date,title:e.title,detail:e.detail??'',currency:c,account:e.account??'',destination:e.destination??'',party:e.party??'',campaign:e.campaign??'',target:e.target??'',billTo:e.billTo??'',status:e.status??'',notes:e.notes??'',tags:e.tags?.join(', ')??'',
-    attachment:e.attachment??'',minutes:String(e.minutes??''),amount:amt(e.amount),due:e.due??e.date,reference:e.reference??(e.kind==='statement'?e.title:''),fee:amt(e.fee,source?.currency??c),paymentTax:amt(e.paymentTax,source?.currency??c),additionalCharges:amt(e.additionalCharges,source?.currency??c),taxReview:!!e.taxReview,method:e.method??'',
-    rate:quote(e,e.kind==='bill'?'ap':sourceCode),destinationRate:quote(e,destCode)};
+    attachment:e.attachment??'',minutes:String(e.minutes??''),amount:amt(e.amount),due:e.due??e.date,reference:e.reference??(e.kind==='statement'?e.title:''),fee:amt(e.fee,deductionCurrency),paymentTax:amt(e.paymentTax,deductionCurrency),additionalCharges:amt(e.additionalCharges,deductionCurrency),taxReview:!!e.taxReview,method:e.method??'',
+    rate:quote(e,e.kind==='bill'?'ap':e.kind==='sale'&&source?.currency!==c?income?.account_id??'':sourceCode),accountRate:e.accountRate??'',destinationRate:quote(e,destCode)};
   if(dest)fields.received=amt(dest.amount_minor,dest.currency);
   else if(source&&['advance','receipt'].includes(e.kind))fields.received=amt(String(BigInt(source.amount_minor)+BigInt(e.fee??0)+BigInt(e.paymentTax??0)+BigInt(e.additionalCharges??0)),source.currency);
   if(e.splits)fields.splits=e.splits.map(s=>({category:s.category,amount:amt(s.amount)}));

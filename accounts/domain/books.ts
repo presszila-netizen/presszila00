@@ -1,7 +1,7 @@
 import {companyLogo,logoMime,suppliedLogo} from './brand';
 import {directoryKinds,editableRows,references,isAudit,projectRecords,describeRecord,changeStamp} from './record-changes';
 import {accents,invoiceAmounts} from './invoice-math';
-import { CURRENCY_SCALE,convertMinorInverse,divideRoundHalfEven,formatMinor,parseMinor,parseRate,type Currency } from './accounting/money';
+import { CURRENCY_SCALE,convertMinor,convertMinorInverse,divideRoundHalfEven,formatMinor,parseMinor,parseRate,type Currency } from './accounting/money';
 import { entry,issuedInvoice,settleForeignReceivable,transferBetweenAccounts,type ValuedAmount } from './accounting/builders';
 import { validateJournal, type PostingLine } from './accounting/posting';
 import {paymentExpenseLabel} from './payment-expenses';
@@ -32,7 +32,7 @@ export function categoryLabel(events:Event[],sale:boolean,key:string){
 }
 export type Item={itemName?:string;description:string;quantity:number;unit:string};
 export type Event={
-  id:string;kind:string;date:string;title:string;companyBooks?:boolean;recordedBy?:string; currency?:Currency; amount?:string; fee?:string; paymentTax?:string; additionalCharges?:string; number?:string;
+  id:string;kind:string;date:string;title:string;companyBooks?:boolean;recordedBy?:string; currency?:Currency; amount?:string; fee?:string; paymentTax?:string; additionalCharges?:string; accountRate?:string; number?:string;
   party?:string; target?:string; account?:string; destination?:string; due?:string; status?:string; campaign?:string;
   reference?:string; terms?:string; instructions?:string; legal?:string; detail?:string; category?:string; categoryKey?:string; parentCategory?:string;
   splits?:{category:string;amount:string}[]; notes?:string; tags?:string[]; billTo?:string; taxReview?:boolean; attachment?:string; billedExpense?:string;
@@ -422,7 +422,10 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     return [stamp({kind,title,account:dest.id,party,campaign,currency:c,amount:String(net),notes:note('notes',1000),tags,reference,attachment,splits}),...parts];
   }
   if(kind==='bill'||kind==='expense'||kind==='sale'){
-    const sale=kind==='sale',a=kind==='bill'?null:account(),c=a?asCurrency(a):currency(str(f,'currency',3));
+    const sale=kind==='sale',a=kind==='bill'?null:account(),bankCurrency=a?asCurrency(a):undefined;
+    const c=sale&&note('currency',3)?currency(note('currency',3)):bankCurrency??currency(str(f,'currency',3));
+    const crossCurrency=sale&&bankCurrency!==c,accountRate=crossCurrency?str(f,'accountRate',45):'';
+    if(crossCurrency){try{parseRate(accountRate);}catch{return fail('Enter a positive exchange rate for the receiving account.');}}
     const party=optional(sale?'client':'supplier','party'),billTo=sale?undefined:optional('client','billTo');
     const raw=f.splits===undefined?[{category:f.category,amount:f.amount}]:f.splits;
     if(!Array.isArray(raw)||!raw.length||raw.length>20)return fail('Use between one and twenty amount rows.');
@@ -434,10 +437,17 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     });
     const total=splits.reduce((sum,row)=>sum+BigInt(row.amount),0n);
     if(total>99999999999999n || (f.amount!==undefined&&minor(str(f,'amount',22),c)!==total))return fail('The amounts must add up to the transaction total.');
-    const quote=note('rate'),gross=value(total,c,base,date,quote);
+    const quote=note('rate');
+    const saleValue=(n:bigint):ValuedAmount=>{
+      if(crossCurrency&&bankCurrency===base){
+        return {amountMinor:n,functionalMinor:convertMinor(n,c,base,accountRate),currency:c,rate:accountRate,rateDate:date,rateSource:'Manual: '+accountRate+' '+base+' per '+c};
+      }
+      return value(n,c,base,date,quote);
+    };
+    const gross=saleValue(total);
     let used=0n,carried=0n;
     const lines=splits.map(({category,amount})=>{
-      const n=BigInt(amount),v=value(n,c,base,date,quote);
+      const n=BigInt(amount),v=saleValue(n);
       used+=n;
       const cumulative=divideRoundHalfEven(gross.functionalMinor*used,total);
       const share=cumulative-carried;carried=cumulative;
@@ -450,8 +460,31 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     const fee=sale?minor(note('fee')||'0',c,true):0n,paymentTax=sale?minor(note('paymentTax')||'0',c,true):0n,
       additionalCharges=sale?minor(note('additionalCharges')||'0',c,true):0n;
     if(sale){
-      const [cash,feePart,taxPart,chargesPart]=paymentParts(gross,fee,paymentTax,additionalCharges);
-      lines.push(entry(cashCode(a!.id),'debit',cash!));
+      const [cash,...costParts]=paymentParts(gross,fee,paymentTax,additionalCharges);
+      let [feePart,taxPart,chargesPart]=costParts;
+      let bankCash=cash!;
+      if(crossCurrency){
+        const received=convertMinor(cash!.amountMinor,c,bankCurrency!,accountRate);
+        if(received<=0n||received>99999999999999n)return fail('The converted amount received must be positive and within the transaction limit.');
+        let carrying=cash!.functionalMinor;
+        if(bankCurrency===base){
+          // The account is in reporting currency, so its balance must equal the actual converted receipt.
+          carrying=received;
+          const totalCosts=gross.functionalMinor-received,deductions=fee+paymentTax+additionalCharges;
+          if(totalCosts<0n)return fail('Check the exchange rate and deducted amounts.');
+          let used=0n,allocated=0n;
+          [feePart,taxPart,chargesPart]=[fee,paymentTax,additionalCharges].map(n=>{
+            if(!n)return undefined;
+            used+=n;
+            const next=divideRoundHalfEven(totalCosts*used,deductions),part=withCarrying(gross,n,next-allocated);
+            allocated=next;return part;
+          });
+        }
+        bankCash={currency:bankCurrency!,amountMinor:received,functionalMinor:carrying,
+          rate:carrying?scaleRate(carrying,received):'0.000000000000000001',rateDate:date,
+          rateSource:'Converted at '+accountRate+' '+bankCurrency+' per '+c};
+      }
+      lines.push(entry(cashCode(a!.id),'debit',bankCash));
       if(feePart)lines.push(entry('fees','debit',feePart));
       if(taxPart)lines.push(entry('payment-tax','debit',taxPart));
       if(chargesPart)lines.push(entry('payment-extra-charges','debit',chargesPart));
@@ -462,7 +495,7 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     if(tags.length>12||tags.some(t=>t.length>50))return fail('Use up to twelve tags, each under 51 characters.');
     return posted(stamp({kind,title:note('title',200)||splits[0].category,party,account:a?.id,currency:c,amount:String(total),
       category:splits.length===1?splits[0].category:'Split',splits,due,campaign:optional('campaign','campaign'),reference:note('reference',260),
-      ...(sale?{fee:String(fee),paymentTax:String(paymentTax),additionalCharges:String(additionalCharges)}:{}),
+      ...(sale?{fee:String(fee),paymentTax:String(paymentTax),additionalCharges:String(additionalCharges),...(crossCurrency?{accountRate}:{})}:{}),
       notes:note('notes',1000),tags,billTo,taxReview:!sale&&f.taxReview===true,attachment:optional('document','attachment')}),lines);
   }
   if(kind==='bill-payment'){

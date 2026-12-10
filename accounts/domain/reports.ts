@@ -10,7 +10,7 @@ export const typeLabel=(kind:string)=>typeLabels[kind]??kind;
 export function paymentDeductions(all:Event[],events:Event[]){
   return events.filter(e=>['sale','receipt','advance'].includes(e.kind)).flatMap(e=>{
     const account=all.find(a=>a.kind==='account'&&a.id===e.account);
-    const currency=account?asCurrency(account):asCurrency(e);
+    const currency=e.kind==='sale'?asCurrency(e):account?asCurrency(account):asCurrency(e);
     return ([['Payment fee',e.fee],['Payment tax',e.paymentTax],['Other payment charges',e.additionalCharges]] as const)
       .filter(([,amount])=>amount&&BigInt(amount)>0n)
       .map(([label,amount])=>({event:e,label,amount:BigInt(amount!),currency}));

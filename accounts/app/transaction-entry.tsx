@@ -1,7 +1,7 @@
 'use client';
 import {useRef,useState,type FormEvent} from 'react';
 import {categoryOptions,currencies,workspaceCurrency,asCurrency,openAmount,money,type Fields,type Event} from '../domain/books';
-import {parseMinor,formatMinor,type Currency} from '../domain/accounting/money';
+import {convertMinor,parseMinor,formatMinor,type Currency} from '../domain/accounting/money';
 import {RecordPicker,type InlineSave} from './record-picker';
 
 type Row={key:number;amount:string;category:string;type?:string;target?:string;party?:string;source?:string;sourceRate?:string;originalAmount?:string;fee?:string;paymentTax?:string;additionalCharges?:string};
@@ -10,12 +10,31 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
   const deposit=kind==='deposit',sale=kind==='sale',bill=kind==='bill',base=workspaceCurrency(events);
   const input=(k:string,fallback='')=>typeof initial[k]==='string'?String(initial[k]):fallback;
   const [date,setDate]=useState(()=>input('date',day())),[due,setDue]=useState(()=>input('due',day())),[account,setAccount]=useState(input('account')),[billCurrency,setBillCurrency]=useState<Currency>(input('currency',base) as Currency);
+  const [saleCurrency,setSaleCurrency]=useState(input('currency')),[accountRate,setAccountRate]=useState(input('accountRate'));
   const [rows,setRows]=useState<Row[]>(()=>Array.isArray(initial.splits)?initial.splits.map((row,key)=>({...row,key})):[{key:0,amount:'',category:''}]),[next,setNext]=useState(rows.length),[details,setDetails]=useState(true);
   const [party,setParty]=useState(input('party')),[campaign,setCampaign]=useState(input('campaign')),[billTo,setBillTo]=useState(input('billTo')),[attachment,setAttachment]=useState(input('attachment'));
   const [title,setTitle]=useState(input('title')),[tags,setTags]=useState(input('tags')),[notes,setNotes]=useState(input('notes')),[tax,setTax]=useState(initial.taxReview===true),[reference,setReference]=useState(input('reference')),[rate,setRate]=useState(input('rate')),[localError,setError]=useState('');
   const [fee,setFee]=useState(input('fee')),[paymentTax,setPaymentTax]=useState(input('paymentTax')),[additionalCharges,setAdditionalCharges]=useState(input('additionalCharges'));
   const extra=useRef<HTMLDivElement>(null);
-  const ac=events.find(e=>e.id===account),currency=bill?billCurrency:ac?asCurrency(ac):base;
+  const ac=events.find(e=>e.kind==='account'&&e.id===account),bankCurrency=ac?asCurrency(ac):base;
+  const currency=bill?billCurrency:sale?(saleCurrency||bankCurrency) as Currency:bankCurrency;
+  const crossCurrency=sale&&!!ac&&currency!==bankCurrency;
+  const changeAccount=(id:string)=>{
+    if(sale&&id!==account){
+      if(!saleCurrency&&(rows.some(row=>row.amount.trim())||[fee,paymentTax,additionalCharges].some(value=>value.trim())))setSaleCurrency(currency);
+      setRate('');setAccountRate('');
+    }
+    setAccount(id);
+  };
+  const changeSaleCurrency=(next:Currency)=>{
+    if(next===currency)return;
+    if(ac&&currency===bankCurrency&&next===base&&bankCurrency!==base){setAccountRate(rate);setRate('');}
+    else if(ac&&currency===base&&next===bankCurrency&&bankCurrency!==base){setRate(accountRate);setAccountRate('');}
+    else{setRate('');setAccountRate('');}
+    setRows(previous=>previous.map(row=>({...row,amount:''})));
+    setFee('');setPaymentTax('');setAdditionalCharges('');
+    setSaleCurrency(next);
+  };
   const options=(entity:string)=>events.filter(e=>e.kind===entity&&!e.archived).map(e=>({value:e.id,label:e.title+(e.currency?' · '+e.currency:'')}));
   const common={date,base,busy,save};
   const picker=(label:string,entity:string,value:string,onChange:(id:string)=>void,required=false)=><RecordPicker {...common} {...{label,entity,value,onChange,required}} choices={options(entity)}/>;
@@ -30,11 +49,16 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
   const invalidCharges=sale?!validCharges(saleCharges,total):
     deposit&&depositCharges.some((items,i)=>items.length>0&&!validCharges(items,parts[i]));
   const deducted=sale?totalCharges(saleCharges):deposit?depositCharges.reduce((sum,items)=>sum+totalCharges(items),0n):0n;
+  let bankReceived:bigint|null=null;
+  if(crossCurrency&&!invalid&&!invalidCharges&&total>0n){
+    try{const converted=convertMinor(total-deducted,currency,bankCurrency,accountRate);if(converted>0n&&converted<=99999999999999n)bankReceived=converted;}catch{/* Wait until a valid rate is entered. */}
+  }
   const update=(key:number,change:Partial<Row>)=>setRows(prev=>prev.map(r=>r.key===key?{...r,...change}:r));
   const submit=(e:FormEvent)=>{e.preventDefault();if(busy)return;
     if(invalid||parts.some(n=>n===null||n<=0n)||rows.some(r=>deposit?!r.type||(r.type==='sale'&&!r.category):!r.category)){setError('Enter a positive amount and choose a category on every row.');return;}
     if(invalidCharges){setError('Enter valid deductions that add up to less than the gross amount.');return;}
-    setError('');void save(kind,{date,due,account,currency,rate,party,campaign,billTo,attachment,title,tags,notes,taxReview:tax,reference,...(sale?{fee,paymentTax,additionalCharges}:{}),
+    if(crossCurrency&&bankReceived===null){setError('Enter a valid exchange rate that gives a positive amount in the receiving account.');return;}
+    setError('');void save(kind,{date,due,account,currency,rate,party,campaign,billTo,attachment,title,tags,notes,taxReview:tax,reference,...(sale?{fee,paymentTax,additionalCharges,accountRate}:{}),
       amount:formatMinor(total,currency),splits:rows.map(({key,...row})=>{void key;return row;})});};
   const upload=async(file?:File)=>{if(!file||busy)return;setError('');
     if(file.size>2097152){setError('Choose a receipt up to 2 MB.');return;}
@@ -44,9 +68,11 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
     {sale&&<p>Use this for work you delivered and got paid for. For an existing invoice, choose “Payment for an invoice” in Sales.</p>}
     <div className="fields"><label>Date<input type="date" required value={date} onChange={e=>setDate(e.target.value)}/></label>
     {bill?<label>Bill currency<select value={currency} onChange={e=>setBillCurrency(e.target.value as Currency)}>{currencies.map(c=><option key={c}>{c}</option>)}</select></label>:
-      picker(deposit?'Paid to account':sale?'Money went into':'Paid from','account',account,setAccount,true)}
+      picker(deposit?'Paid to account':sale?'Money went into':'Paid from','account',account,changeAccount,true)}
+    {sale&&<label>Sale currency<select value={currency} onChange={e=>changeSaleCurrency(e.target.value as Currency)}>{currencies.map(c=><option key={c}>{c}</option>)}</select><small>Enter the sale and deductions in this currency. Changing it clears those amounts so you can enter them again.</small></label>}
     {bill&&<label>Pay by<input type="date" min={date} required value={due} onChange={e=>setDue(e.target.value)}/></label>}
-    {currency!==base&&<label>{currency} for 1 {base}<input inputMode="decimal" required value={rate} onChange={e=>setRate(e.target.value)}/><small>Use the exchange rate on this date.</small></label>}</div>
+    {crossCurrency&&<label>{bankCurrency} for 1 {currency}<input inputMode="decimal" required value={accountRate} onChange={e=>setAccountRate(e.target.value)}/><small>Use the exchange rate applied to this payment.</small></label>}
+    {currency!==base&&(!sale||!ac||currency===bankCurrency||bankCurrency!==base)&&<label>{currency} for 1 {base}<input inputMode="decimal" required value={rate} onChange={e=>setRate(e.target.value)}/><small>Use the exchange rate on this date for reports.</small></label>}</div>
     {deposit&&picker('Client','client',party,setParty,rows.some(r=>r.type==='advance'))}
     <fieldset className="split-box"><legend>{deposit?'Deposit details':sale?'What did you sell?':bill?'What is the bill for?':'What did you pay for?'}</legend>
     {rows.map((r,i)=><div className={'split-row'+(deposit?' deposit-row':'')} key={r.key}><label>Amount ({currency})<input aria-label={'Amount for row '+(i+1)} inputMode="decimal" placeholder="0.00" required maxLength={22} value={r.amount} onChange={e=>update(r.key,{amount:e.target.value})}/></label>
@@ -84,6 +110,7 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
     {localError&&<p role="alert" className="alert">{localError}</p>}
     <div className="tx-total"><span>{deposit?'Gross deposit':sale?'Gross sale':bill?'Bill total':'Expense total'}</span><strong aria-live="polite">{invalid?'Check amounts':money(total,currency)}</strong></div>
     {(sale||deposit)&&<div className="tx-total"><span>Net received after deductions</span><strong aria-live="polite">{invalid||invalidCharges?'Check amounts':money(total-deducted,currency)}</strong></div>}
+    {crossCurrency&&<div className="tx-total"><span>Amount into {bankCurrency} account</span><strong aria-live="polite">{bankReceived===null?'Enter amount and exchange rate':money(bankReceived,bankCurrency)}</strong></div>}
     <div className="form-actions"><button type="submit" disabled={busy} className="primary">{busy?'Saving…':submitLabel??(deposit?'Save deposit':sale?'Save sale':bill?'Save bill':'Save expense')}</button><button type="button" disabled={busy} onClick={cancel} className="secondary">Cancel</button></div>
   </form>;
 }

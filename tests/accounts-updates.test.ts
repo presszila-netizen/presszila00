@@ -7,16 +7,17 @@ import {paymentDeductions} from '../accounts/domain/reports';
 import {buildReport} from '../accounts/domain/report-center';
 import {defaultOptions} from '../accounts/domain/report-catalog';
 import {paymentExpenseGroup,paymentExpenseLabel,paymentExpenseParts} from '../accounts/domain/payment-expenses';
+import {convertMinor} from '../accounts/domain/accounting/money';
 
 const date='2026-08-05';
-function books(){
+function books(mainCurrency:'USD'|'PKR'='USD'){
   let events:Event[]=[],seq=0;
   const save=(kind:string,fields:Fields)=>{
     const rows=prepare(events,kind,fields,'test-'+(++seq));
     events=projectRecords([...events,...rows]);
     return rows[0];
   };
-  save('setup',{date:'2026-01-01',title:'Fixture',currency:'USD'});
+  save('setup',{date:'2026-01-01',title:'Fixture',currency:mainCurrency});
   const bank=events.find(e=>e.kind==='account')!;
   const client=save('client',{date,title:'Client'});
   return {save,bank,client,get events(){return events;}};
@@ -78,6 +79,70 @@ test('sale deductions preserve gross income and show the net cash and costs',()=
   const report=buildReport(b.events,'Expense register',defaultOptions('2026-08-01','2026-08-31'));
   assert.ok(report.rows.some(row=>row.includes('Payment deductions / Payment tax')&&JSON.stringify(row).includes('25.00')));
   assert.throws(()=>b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',paymentTax:'500'}),/less than/);
+});
+
+test('a USD sale can be received into a PKR account, with USD deductions and a safe correction',()=>{
+  const b=books(),account=b.save('account',{date,title:'PKR account',currency:'PKR'});
+  const sale=b.save('sale',{date,account:account.id,currency:'USD',accountRate:'265',amount:'500',category:'PR placements',fee:'8.28',paymentTax:'10',additionalCharges:'1'});
+  assert.equal(sale.currency,'USD');
+  assert.equal(balance(b.events,cashCode(account.id),'PKR'),12739080n);
+  assert.equal(financials(b.events).income,50000n);
+  assert.equal(financials(b.events).expenses,1928n);
+  assert.equal(financials(b.events).cash,48072n);
+  assert.deepEqual(paymentDeductions(b.events,[sale]).map(item=>[item.amount,item.currency]),[[828n,'USD'],[1000n,'USD'],[100n,'USD']]);
+  const report=buildReport(b.events,'Expense register',defaultOptions('2026-08-01','2026-08-31'));
+  assert.ok(report.rows.some(row=>row.includes('Payment deductions / Payment fee')&&row.includes('USD')&&JSON.stringify(row).includes('8.28')));
+  const original=editValues(sale,b.events);
+  assert.equal(original.accountRate,'265');assert.equal(original.fee,'8.28');assert.equal(original.currency,'USD');
+  b.save('correct-entry',{date,target:sale.id,expected:changeStamp(sale),reason:'Correct amount',values:{...original,amount:'600',splits:[{category:'PR placements',amount:'600'}]}});
+  assert.equal(balance(b.events,cashCode(account.id),'PKR'),15389080n);
+  assert.equal(financials(b.events).income,60000n);
+  assert.equal(financials(b.events).expenses,1928n);
+  const replacement=b.events.find(e=>e.replaces===sale.id&&e.kind==='sale')!;
+  const statement=b.save('statement',{date,account:account.id,status:'in',amount:'153890.80',reference:'Bank receipt'});
+  b.save('match',{date,target:statement.id,destination:replacement.id});
+});
+
+test('a foreign sale converts correctly when the bank account is the reporting currency',()=>{
+  const b=books('PKR');
+  const sale=b.save('sale',{date,account:b.bank.id,currency:'USD',accountRate:'265.123',amount:'1.01',category:'PR placements',fee:'0.01'});
+  assert.equal(balance(b.events,cashCode(b.bank.id),'PKR'),26512n);
+  assert.equal(financials(b.events).income,26777n);
+  assert.equal(financials(b.events).expenses,265n);
+  assert.equal(financials(b.events).cash,26512n);
+  assert.equal(sale.journal?.find(line=>line.account_id===cashCode(b.bank.id))?.rate,'1.000000000000000000');
+  const edit=editValues(sale,b.events);assert.equal(edit.accountRate,'265.123');assert.equal(edit.currency,'USD');
+  b.save('correct-entry',{date,target:sale.id,expected:changeStamp(sale),reason:'Edit the sale',values:edit});
+  assert.equal(balance(b.events,cashCode(b.bank.id),'PKR'),26512n);
+});
+
+test('a third sale currency uses its reporting rate and its receiving-account rate independently',()=>{
+  const b=books(),account=b.save('account',{date,title:'PKR account',currency:'PKR'});
+  const sale=b.save('sale',{date,account:account.id,currency:'GBP',rate:'0.80',accountRate:'350',amount:'100',fee:'10',category:'PR placements'});
+  assert.equal(balance(b.events,cashCode(account.id),'PKR'),3150000n);
+  assert.equal(financials(b.events).income,12500n);
+  assert.equal(financials(b.events).expenses,1250n);
+  assert.equal(financials(b.events).cash,11250n);
+  const edit=editValues(sale,b.events);assert.equal(edit.rate,'0.80');assert.equal(edit.accountRate,'350');
+  b.save('correct-entry',{date,target:sale.id,expected:changeStamp(sale),reason:'Edit the sale',values:edit});
+  assert.equal(balance(b.events,cashCode(account.id),'PKR'),3150000n);
+  assert.equal(financials(b.events).expenses,1250n);
+});
+
+test('cross-currency sales validate rates and allocate rounding without losing a minor unit',()=>{
+  const b=books('PKR');
+  const input={date,account:b.bank.id,currency:'USD',amount:'1',category:'PR placements',fee:'0.01'};
+  assert.throws(()=>b.save('sale',{...input,accountRate:'0'}),/exchange rate/);
+  assert.throws(()=>b.save('sale',{...input,accountRate:'0.001'}),/converted amount/);
+  for(let i=1;i<=50;i++){
+    const gross=(100+i).toString(),fee=(1+i%11).toString(),rate=(1+i/17).toFixed(6);
+    const sale=b.save('sale',{...input,amount:(Number(gross)/100).toFixed(2),fee:(Number(fee)/100).toFixed(2),accountRate:rate});
+    const cash=sale.journal!.find(l=>l.account_id===cashCode(b.bank.id))!;
+    assert.equal(BigInt(cash.amount_minor),convertMinor(BigInt(gross)-BigInt(fee),'USD','PKR',rate));
+    assert.equal(cash.amount_minor,cash.functional_minor);
+    const debit=sale.journal!.reduce((sum,l)=>sum+(l.side==='debit'?1n:-1n)*BigInt(l.functional_minor),0n);
+    assert.equal(debit,0n);
+  }
 });
 
 test('dashboard groups tax, fees and charges under one expense with separate details',()=>{
