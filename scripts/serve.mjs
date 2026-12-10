@@ -4,13 +4,17 @@ import { accountsBasePath } from '../accounts/path.mjs';
 import { serveSite } from './site-handler.mjs';
 
 const port = Number(process.env.PORT || 3000);
+const accountsHosts = new Set([
+  'accounts.presszila.com',
+  'qc17fwi9cb.preview.c40.airoapp.ai',
+]);
 let handleAccounts;
 const server = http.createServer((request, response) => {
   const path = (request.url || '/').split('?', 1)[0];
   if (path === '/' && (request.method === 'GET' || request.method === 'HEAD')) {
     const hostHeaders = [request.headers.host, request.headers['x-forwarded-host']];
     const accountsHost = hostHeaders.some(header =>
-      typeof header === 'string' && header.split(',')[0].trim().split(':')[0].toLowerCase() === 'accounts.presszila.com'
+      typeof header === 'string' && accountsHosts.has(header.split(',')[0].trim().split(':')[0].toLowerCase())
     );
     if (accountsHost) {
       response.writeHead(302, { Location: accountsBasePath + '/admin', 'Cache-Control': 'no-store' });

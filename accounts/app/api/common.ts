@@ -1,3 +1,4 @@
+import type {PeerCertificate} from 'node:tls';
 import {databaseConnection} from '../../server/database';
 import { BookError } from '../../domain/books';
 export const security={'Cache-Control':'private, no-store, max-age=0','X-Robots-Tag':'noindex, nofollow, noarchive','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'};
@@ -23,6 +24,32 @@ export async function limitedBody(req:Request,limit:number){
     if(size>limit){await reader.cancel();throw new BookError('The upload is too large.',413);}chunks.push(part.value);}
   const data=new Uint8Array(size);let offset=0;for(const piece of chunks){data.set(piece,offset);offset+=piece.length;}return data;
 }
+// mysql2 replaces the underlying Node TLS error code during the handshake.
+// Record only recognized reasons; the original message may contain hostnames.
+function handshakeReason(message: string): string {
+  if (/self[- ]signed certificate|unable to get (?:local )?issuer certificate|unable to verify the first certificate|certificate is not trusted/i.test(message)) return 'untrusted-certificate-chain';
+  if (/does not match certificate|not in the cert's list|not cert's CN/i.test(message)) return 'hostname-mismatch';
+  if (/certificate has expired/i.test(message)) return 'expired-certificate';
+  if (/certificate is not yet valid/i.test(message)) return 'certificate-not-yet-valid';
+  if (/wrong version number|unsupported protocol|protocol version/i.test(message)) return 'tls-protocol-mismatch';
+  if (/ECONNRESET|socket hang up|disconnected before secure TLS connection/i.test(message)) return 'connection-closed';
+  return 'unclassified';
+}
+// Read only identity fields from Node's TLS error. Never log the entire
+// certificate, connection options, error message, or connection string.
+function tlsLogDetails(error: Error & { host?: string; cert?: PeerCertificate }) {
+  const tlsReason = handshakeReason(error.message);
+  if (tlsReason !== 'hostname-mismatch') return {tlsReason};
+
+  const safeName = (name: unknown) =>
+    typeof name === 'string' && /^(?:\*\.)?[a-zA-Z0-9_.:%-]{1,253}$/.test(name) ? name : undefined;
+  const san = error.cert?.subjectaltname;
+  const certificateNames = san
+    ? san.split(', ').filter(value => /^(?:DNS:|IP Address:)/.test(value))
+        .map(value => safeName(value.replace(/^(?:DNS:|IP Address:)/, ''))).filter(Boolean).slice(0, 12)
+    : [safeName(error.cert?.subject?.CN)].filter(Boolean);
+  return {tlsReason, configuredHost: safeName(process.env.DB_HOST), checkedHost: safeName(error.host), certificateNames};
+}
 export function failure(error:unknown){
   if(error instanceof BookError)return json({error:error.message},error.status);
   if(error instanceof SyntaxError)return json({error:'Invalid form data.'},400);
@@ -35,6 +62,7 @@ export function failure(error:unknown){
   console.error('Company operation failed', {
     type: error instanceof Error ? error.name : 'unknown',
     code: typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? code : undefined,
+    ...(code === 'HANDSHAKE_SSL_ERROR' && error instanceof Error ? tlsLogDetails(error) : {}),
     errno: typeof errno === 'number' && Number.isSafeInteger(errno) ? errno : undefined,
   });
   return json({error:'The complete operation could not be verified. Refresh and retry with the same details.'},503);

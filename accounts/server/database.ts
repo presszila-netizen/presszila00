@@ -1,3 +1,4 @@
+import {connect as connectSocket, isIP} from 'node:net';
 import {createPool,type Pool,type PoolConnection,type ResultSetHeader,type RowDataPacket} from 'mysql2/promise';
 import {schema} from './schema';
 import {BookError} from '../domain/books';
@@ -5,11 +6,29 @@ import {BookError} from '../domain/books';
 type Argument=string|number|null|Buffer;
 type Executor=Pool|PoolConnection;
 let ready:Promise<Pool>|undefined;
+// Connect to the supplied IP while verifying the certificate against the
+// explicitly configured database service name.
+function databaseEndpoint(host: string, port: number) {
+  const name = process.env.PRESSZILA_DB_TLS_DOMAIN?.trim().toLowerCase().replace(/\.$/, '');
+  if (!name || !isIP(host)) return {host};
+
+  const validLabels = name.split('.').every(label =>
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)
+  );
+  if (name.length > 253 || !validLabels || isIP(name)) {
+    throw Object.assign(new Error('The database certificate name must be a DNS hostname.'), {
+      code: 'DB_TLS_NAME_INVALID',
+    });
+  }
+  return {host: name, stream: () => connectSocket({host, port, keepAlive: true, noDelay: true})};
+}
+
 async function connect(){
   const {DB_HOST:host,DB_PORT:port,DB_NAME:database,DB_USER:user,DB_PASSWORD:password}=process.env;
   if(!host||!port||!database||!user||!password)
     throw new BookError('Enable the managed MySQL database for this GoDaddy app before opening the books.',503);
-  const pool=createPool({host,port:Number(port),database,user,password,charset:'utf8mb4',connectionLimit:5,
+  const endpoint = databaseEndpoint(host, Number(port));
+  const pool=createPool({...endpoint,port:Number(port),database,user,password,charset:'utf8mb4',connectionLimit:5,
     ssl: {
       rejectUnauthorized: true,
       verifyIdentity: true,
