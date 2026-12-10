@@ -1,4 +1,4 @@
-import {accountKind,accountName,asCurrency,balance,cashCode,financials,openAmount,workspaceCurrency,type Event} from './books';
+import {accountKind,accountName,asCurrency,balance,cashCode,categoryLabel,financials,openAmount,workspaceCurrency,type Event} from './books';
 import {formatMinor,type Currency} from './accounting/money';
 import type {Cell,ReportTable} from './files/table';
 const cell=(n:string|bigint,c:Currency):Cell=>({decimal:formatMinor(BigInt(n),c)});
@@ -6,19 +6,33 @@ export const saleKinds=['sale','invoice','receipt','advance','apply-advance','cr
 export const expenseKinds=['expense','bill','bill-payment','partner-expense'];
 const typeLabels:Record<string,string>={sale:'Paid sale',invoice:'Invoice issued',receipt:'Invoice payment',advance:'Client advance','apply-advance':'Advance used',credit:'Invoice credit',refund:'Refund',expense:'Paid expense',bill:'Supplier bill','bill-payment':'Bill payment','partner-expense':'Partner-paid expense'};
 export const typeLabel=(kind:string)=>typeLabels[kind]??kind;
+export function paymentDeductions(all:Event[],events:Event[]){
+  return events.filter(e=>['sale','receipt','advance'].includes(e.kind)).flatMap(e=>{
+    const account=all.find(a=>a.kind==='account'&&a.id===e.account);
+    const currency=account?asCurrency(account):asCurrency(e);
+    return ([['Payment fee',e.fee],['Payment tax',e.paymentTax],['Other payment charges',e.additionalCharges]] as const)
+      .filter(([,amount])=>amount&&BigInt(amount)>0n)
+      .map(([label,amount])=>({event:e,label,amount:BigInt(amount!),currency}));
+  });
+}
 export function matchesRecord(all:Event[],e:Event,query:string) {
   const names=[e.party,e.campaign,e.billTo,e.account,e.target].filter(Boolean).map(id=>all.find(r=>r.id===id)?.title);
   return [e.title,e.number,e.reference,e.category,e.notes,e.tags?.join(' '),e.splits?.map(x=>x.category).join(' '),...names,e.taxReview?'1099':'',e.date,typeLabel(e.kind)]
     .filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }
-export function registerTable(all:Event[],rows:Event[],title:string,range:string):ReportTable{
-  const result:ReportTable={title,context:range+' · Test books · Amounts in original currency',headings:['Date','Type','Name or number','Client or supplier','Category','Currency','Amount'],rows:[]};
+export function registerTable(all:Event[],rows:Event[],title:string,range:string,deductions:ReturnType<typeof paymentDeductions>=[]):ReportTable{
+  const result:ReportTable={title,context:range+' · '+(all[0]?.companyBooks?'Company books':'Test books')+' · Amounts in original currency',headings:['Date','Type','Name or number','Client or supplier','Category','Currency','Amount'],rows:[]};
   const totals=new Map<string,{kind:string;c:Currency;n:bigint}>();
   for(const e of rows){
     const c=asCurrency(e),key=e.kind+'-'+c,tally=totals.get(key)??{kind:e.kind,c,n:0n};
     tally.n+=BigInt(e.amount!);totals.set(key,tally);
-    const category=e.splits?.map(x=>x.category).join(', ')??e.category??'';
+    const category=e.splits?.map(x=>['sale','expense','bill'].includes(e.kind)?categoryLabel(all,e.kind==='sale',x.category):x.category).join(', ')??(e.category?categoryLabel(all,e.kind==='sale',e.category):'');
     result.rows.push([e.date,typeLabel(e.kind),e.number??e.title,all.find(r=>r.id===e.party)?.title??'',category,c,cell(e.amount!,c)]);
+  }
+  for(const item of deductions){
+    const key=item.label+'-'+item.currency,tally=totals.get(key)??{kind:item.label,c:item.currency,n:0n};
+    tally.n+=item.amount;totals.set(key,tally);
+    result.rows.push([item.event.date,item.label,item.event.number??item.event.title,all.find(r=>r.id===item.event.party)?.title??'',item.label,item.currency,cell(item.amount,item.currency)]);
   }
   for(const {kind,c,n} of totals.values())result.rows.push(['',typeLabel(kind),'Subtotal','','',c,cell(n,c)]);
   return result;
@@ -65,7 +79,7 @@ export function tableFor(all:Event[],name:string,from:string,to:string):ReportTa
     for(const [c,n] of totals)t.rows.push(['Total','','','',c,cell(n,c)]);
   }else if(name==='Sales register'||name==='Expense register'){
     const kinds=name==='Sales register'?saleKinds:expenseKinds;
-    return registerTable(all,period.filter(e=>kinds.includes(e.kind)),name,from+' to '+to);
+    return registerTable(all,period.filter(e=>kinds.includes(e.kind)),name,from+' to '+to,name==='Expense register'?paymentDeductions(all,period):[]);
   }else if(name==='Campaign profitability'){
     t.headings=['Campaign','Earned revenue','Costs and fees','Profit ('+base+')'];
     for(const c of through.filter(e=>e.kind==='campaign')){

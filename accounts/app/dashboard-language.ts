@@ -46,6 +46,8 @@ const romanUrdu:Record<string,string>={
   "Add as": "Kis tarah ki entry banani hai?",
   "Already in your books": "Pehle se mojood hai",
   "Monthly revenue": "Har maheene ki kamai",
+  "Revenue month": "Kamai ka maheena",
+  "Amounts": "Raqam",
   "What we earned from work after sales credits": "Kaam ki kamai, client ko di gayi chhoot aur credit nikaal kar",
   "This month": "Is maheene",
   "Selected month": "Chuna hua maheena",

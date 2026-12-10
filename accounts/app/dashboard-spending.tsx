@@ -36,8 +36,12 @@ function ChartEntries({entries,label,base,urdu,close}:{entries:ChartEntry[];labe
 
 export function SpendingAndRevenue({events,asOf,urdu,report}:{events:Event[];asOf:string;urdu:boolean;report:(name:string,from:string,to:string)=>void}){
   const base=workspaceCurrency(events),say=(t:string)=>dashboardText(urdu,t),id=useId();
-  const [months,setMonths]=useState(12),[selectedCost,setCost]=useState(''),[selectedMonth,setMonth]=useState<number|null>(null);
-  const {groups,reductions,net,positiveTotal,monthly,expenseRange}=useMemo(()=>dashboardCharts(events,asOf,months),[events,asOf,months]);
+  const [months,setMonths]=useState(12),[selectedCost,setCost]=useState(''),[selectedMonth,setMonth]=useState<number|null>(null),[revenueMonth,setRevenueMonth]=useState('');
+  const selectedRevenueMonth=revenueMonth&&revenueMonth<=asOf.slice(0,7)?revenueMonth:asOf.slice(0,7);
+  const monthEnd=new Date(Date.UTC(Number(selectedRevenueMonth.slice(0,4)),Number(selectedRevenueMonth.slice(5,7)),0)).toISOString().slice(0,10);
+  const revenueAsOf=monthEnd<asOf?monthEnd:asOf;
+  const {groups,reductions,net,positiveTotal,expenseRange}=useMemo(()=>dashboardCharts(events,asOf,months),[events,asOf,months]);
+  const {monthly}=useMemo(()=>dashboardCharts(events,revenueAsOf,months),[events,revenueAsOf,months]);
   const activeCost=[...groups,...reductions].find(g=>g.key===selectedCost),activeMonth=monthly.find(m=>m.offset===selectedMonth);
   const barsMax=monthly.reduce((max,m)=>abs(m.amount)>max?abs(m.amount):max,0n);
   const wedges=groups.map((group,i)=>{
@@ -46,7 +50,7 @@ export function SpendingAndRevenue({events,asOf,urdu,report}:{events:Event[];asO
     return {...group,path:ringPath(position(start),position(start+group.amount)),percentage:divideRoundHalfEven(group.amount*1000n,positiveTotal)};
   });
   const flip=(key:string)=>setCost(old=>old===key?'':key);
-  const labels=[asOf.slice(0,7)===today().slice(0,7)?'This month':'Selected month','Last month','3 months earlier','12 months earlier'];
+  const labels=[revenueAsOf.slice(0,7)===today().slice(0,7)?'This month':'Selected month','Last month','3 months earlier','12 months earlier'];
   return <>
     <section className="panel insight-panel" aria-labelledby={id+'-cost'}>
       <div className="panel-head"><div><h2 id={id+'-cost'}><ChartPie aria-hidden size={20}/>{say('What we spent money on')}</h2>
@@ -67,7 +71,7 @@ export function SpendingAndRevenue({events,asOf,urdu,report}:{events:Event[];asO
     </section>
     <section className="panel insight-panel monthly-revenue" aria-labelledby={id+'-revenue'}>
       <div className="panel-head"><div><h2 id={id+'-revenue'}><ChartNoAxesColumnIncreasing aria-hidden size={21}/>{say('Monthly revenue')}</h2>
-      <p>{say('What we earned from work after sales credits')} · {base}</p></div></div>
+      <p>{say('What we earned from work after sales credits')} · {base}</p></div><label className="insight-period"><span>{say('Month')}</span><input type="month" aria-label={say('Revenue month')} value={selectedRevenueMonth} max={asOf.slice(0,7)} onChange={e=>{setRevenueMonth(e.target.value);setMonth(null);}}/></label></div>
       <div className="revenue-strip">{monthly.map((m,i)=>{
         const change=m.percent!==null?(m.delta>0n?'+':m.delta<0n?'−':'')+fmtPercent(abs(m.percent)):m.delta===0n?say('No change'):(m.delta>0n?'+':'−')+money(abs(m.delta),base);
         return <button key={m.offset} type="button" onClick={()=>setMonth(v=>v===m.offset?null:m.offset)} aria-expanded={activeMonth?.offset===m.offset}>

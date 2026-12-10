@@ -3,7 +3,7 @@ import {accountsPath} from '../path.mjs';
 import {useCompanyBooks} from './company-books';
 import {bookUrl} from '../domain/workspace-mode';
 import {useCallback,useEffect,useRef,useState,type FormEvent} from 'react';
-import {activeDraft,workspaceCurrency,type Fields,type Event as BookEvent} from '../domain/books';
+import {activeDraft,categoryOptions,workspaceCurrency,type Fields,type Event as BookEvent} from '../domain/books';
 import type {Snapshot} from '../domain/store';
 import type {SignedMember} from './team-gate';
 import {BrandSettings,LogoImage} from './brand-settings';
@@ -23,7 +23,7 @@ import {BookSearch} from './book-search';
 import {TransactionRegister} from './transaction-register';
 import {Dashboard} from './dashboard';
 import {Records,RecordDetail,DataTable} from './records';
-const pages=['Dashboard','Clients','Campaigns','Sales','Invoices','Payments','Expenses','Suppliers','Accounts','Reconciliation','Partners','Reports','Documents','Settings'];
+const pages=['Dashboard','Clients','Campaigns','Sales','Invoices','Payments','Expenses','Categories','Suppliers','Accounts','Reconciliation','Partners','Reports','Documents','Settings'];
 const groups:Record<string,{actions:string[];kinds:string[];description:string}>={
   Clients:{actions:['client'],kinds:['client'],description:'Clients, contact details and statements.'},
   Campaigns:{actions:['campaign','campaign-status'],kinds:['campaign','campaign-status'],description:'Track delivery and link invoices and costs to a campaign.'},
@@ -36,7 +36,7 @@ const groups:Record<string,{actions:string[];kinds:string[];description:string}>
   Reconciliation:{actions:['statement','match'],kinds:['statement','match'],description:'Check that money in and out agrees with your bank statement.'},
   Partners:{actions:['partner','contribution','partner-expense','reimbursement','drawings'],kinds:['partner','contribution','partner-expense','reimbursement','drawings'],description:'See what each partner put in, took out or paid for the business.'},
 };
-const details:Record<string,string>={Dashboard:'See what came in, what you owe and how much you earned.',Reports:'Choose a report, set the dates and download it.',Documents:'Upload and retrieve private files.',Settings:'Workspace configuration, period locks and integration status.'};
+const details:Record<string,string>={Dashboard:'See what came in, what you owe and how much you earned.',Categories:'Organize income and expenses with categories and parent categories.',Reports:'Choose a report, set the dates and download it.',Documents:'Upload and retrieve private files.',Settings:'Workspace configuration, period locks and integration status.'};
 const beforeAll=(e:BookEvent[],d:string)=>e.reduce((v,r)=>r.date<v?r.date:v,d);
 function isRecord(v:unknown):v is Record<string,unknown>{return typeof v==='object'&&v!==null;}
 function responseError(v:unknown){return isRecord(v)&&typeof v.error==='string'?v.error:'The server did not return the complete record.';}
@@ -122,6 +122,16 @@ export function Workspace({member,loginUpdated,signOut,onSessionLost,openingLogo
        form==='sale'||form==='expense'||form==='bill'||form==='deposit'?<TransactionEntry key={form} kind={form} events={events} busy={busy} save={save} cancel={()=>{setForm('');setError('');}}/>:
        <EntryForm key={form} initialTarget={initialTarget} kind={form==='invoice-payment'?'receipt':form} events={events} busy={busy} onSave={save} onCancel={()=>{setForm('');setError('');}}/>}</section>:<>
     {page==='Dashboard'&&<div lang={urdu?'ur-Latn':'en'}><Dashboard readOnly={viewer} urdu={urdu} events={events} action={launch} report={goReport}/><BookSearch readOnly={viewer} urdu={urdu} events={events} save={save} busy={busy}/></div>}
+    {page==='Categories'&&<>{([true,false] as const).map(sale=>{
+      const kind=sale?'sale-category':'expense-category';
+      const custom=events.filter(e=>e.kind===kind);
+      const customized=new Set(custom.map(e=>e.categoryKey??e.title));
+      const builtIn=categoryOptions([],sale).filter(c=>!customized.has(c.value));
+      return <section className="panel" key={kind}><div className="panel-head"><div><h2>{sale?'Income categories':'Expense categories'}</h2><p>Categories can be grouped under a parent category.</p></div>{!viewer&&<button className="secondary" onClick={()=>launch(kind)}>{actions[kind]}</button>}</div>
+        <Records events={events} rows={custom} onAction={launch} empty="No custom categories yet."/>
+        {builtIn.length>0&&<details className="numbers"><summary>Built-in categories</summary><div className="record-list">{builtIn.map(c=><div className="category-default" key={c.value}><span>{c.label}</span>{!viewer&&<button type="button" className="secondary" aria-label={'Manage '+c.label} disabled={busy} onClick={async()=>{const id=await save(kind,{date:today(),title:c.value,defaultCategory:c.value},undefined,true);if(id)launch('manage-record',id);}}>Manage</button>}</div>)}</div></details>}
+      </section>;
+    })}</>}
     {group&&<>{!viewer&&<div className="quick">{group.actions.map((a,i)=><button key={a} className={i?'secondary':'primary'} onClick={()=>launch(a)}>{actions[a]}</button>)}</div>}
       {table&&<section className="panel"><h2>{page==='Accounts'?'Money in each account':page==='Campaigns'?'What each campaign earned':'Money by partner'}</h2><DataTable table={table} onRow={i=>launch('manage-record',masters[i].id)}/></section>}
       {page==='Sales'||page==='Expenses'?<TransactionRegister key={page} events={events} sales={page==='Sales'} onInvoiceCost={id=>launch('charge-client',id)} onAction={launch}/>:<section className="panel"><div className="panel-head"><h2>{page==='Clients'?'Client directory':page==='Suppliers'?'Supplier directory':'Records'}</h2>{page==='Clients'&&<button className="secondary" onClick={()=>launch('client-ledger')}>Client ledger</button>}</div><Records key={page} events={events} onAction={launch} rows={events.filter(e=>(group.kinds.includes(e.kind)||(page==='Invoices'&&e.originalKind==='invoice'))&&(page!=='Invoices'||e.kind!=='draft'||activeDraft(events,e))&&(page!=='Payments'||!e.parentDeposit))}/></section>}</>}

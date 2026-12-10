@@ -1,10 +1,10 @@
 'use client';
 import {useRef,useState,type FormEvent} from 'react';
-import {categoryNames,currencies,workspaceCurrency,asCurrency,openAmount,money,type Fields,type Event} from '../domain/books';
+import {categoryOptions,currencies,workspaceCurrency,asCurrency,openAmount,money,type Fields,type Event} from '../domain/books';
 import {parseMinor,formatMinor,type Currency} from '../domain/accounting/money';
 import {RecordPicker,type InlineSave} from './record-picker';
 
-type Row={key:number;amount:string;category:string;type?:string;target?:string;party?:string;source?:string;sourceRate?:string;originalAmount?:string};
+type Row={key:number;amount:string;category:string;type?:string;target?:string;party?:string;source?:string;sourceRate?:string;originalAmount?:string;fee?:string;paymentTax?:string;additionalCharges?:string};
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Karachi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId,submitLabel}:{formId?:string;initial?:Fields;submitLabel?:string;kind:'sale'|'expense'|'bill'|'deposit';events:Event[];busy:boolean;save:InlineSave;cancel:()=>void}){
   const deposit=kind==='deposit',sale=kind==='sale',bill=kind==='bill',base=workspaceCurrency(events);
@@ -13,6 +13,7 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
   const [rows,setRows]=useState<Row[]>(()=>Array.isArray(initial.splits)?initial.splits.map((row,key)=>({...row,key})):[{key:0,amount:'',category:''}]),[next,setNext]=useState(rows.length),[details,setDetails]=useState(true);
   const [party,setParty]=useState(input('party')),[campaign,setCampaign]=useState(input('campaign')),[billTo,setBillTo]=useState(input('billTo')),[attachment,setAttachment]=useState(input('attachment'));
   const [title,setTitle]=useState(input('title')),[tags,setTags]=useState(input('tags')),[notes,setNotes]=useState(input('notes')),[tax,setTax]=useState(initial.taxReview===true),[reference,setReference]=useState(input('reference')),[rate,setRate]=useState(input('rate')),[localError,setError]=useState('');
+  const [fee,setFee]=useState(input('fee')),[paymentTax,setPaymentTax]=useState(input('paymentTax')),[additionalCharges,setAdditionalCharges]=useState(input('additionalCharges'));
   const extra=useRef<HTMLDivElement>(null);
   const ac=events.find(e=>e.id===account),currency=bill?billCurrency:ac?asCurrency(ac):base;
   const options=(entity:string)=>events.filter(e=>e.kind===entity&&!e.archived).map(e=>({value:e.id,label:e.title+(e.currency?' · '+e.currency:'')}));
@@ -21,10 +22,19 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
   const parts=rows.map(r=>{try{return parseMinor(r.amount,currency);}catch{return null;}});
   const invalid=parts.some((n,i)=>rows[i].amount&&(n===null||n<=0n));
   const total=parts.reduce<bigint>((sum,n)=>sum+(n??0n),0n);
+  const deduction=(value:string|undefined)=>{try{const n=parseMinor(value||'0',currency);return n<0n?null:n;}catch{return null;}};
+  const totalCharges=(items:(bigint|null)[])=>items.reduce<bigint>((sum,n)=>sum+(n??0n),0n);
+  const validCharges=(items:(bigint|null)[],gross:bigint|null)=>gross!==null&&gross>0n&&items.every(n=>n!==null)&&totalCharges(items)<gross;
+  const saleCharges=[fee,paymentTax,additionalCharges].map(deduction);
+  const depositCharges=rows.map(row=>['receipt','advance','sale'].includes(row.type??'')?[row.fee,row.paymentTax,row.additionalCharges].map(deduction):[]);
+  const invalidCharges=sale?!validCharges(saleCharges,total):
+    deposit&&depositCharges.some((items,i)=>items.length>0&&!validCharges(items,parts[i]));
+  const deducted=sale?totalCharges(saleCharges):deposit?depositCharges.reduce((sum,items)=>sum+totalCharges(items),0n):0n;
   const update=(key:number,change:Partial<Row>)=>setRows(prev=>prev.map(r=>r.key===key?{...r,...change}:r));
   const submit=(e:FormEvent)=>{e.preventDefault();if(busy)return;
     if(invalid||parts.some(n=>n===null||n<=0n)||rows.some(r=>deposit?!r.type||(r.type==='sale'&&!r.category):!r.category)){setError('Enter a positive amount and choose a category on every row.');return;}
-    setError('');void save(kind,{date,due,account,currency,rate,party,campaign,billTo,attachment,title,tags,notes,taxReview:tax,reference,
+    if(invalidCharges){setError('Enter valid deductions that add up to less than the gross amount.');return;}
+    setError('');void save(kind,{date,due,account,currency,rate,party,campaign,billTo,attachment,title,tags,notes,taxReview:tax,reference,...(sale?{fee,paymentTax,additionalCharges}:{}),
       amount:formatMinor(total,currency),splits:rows.map(({key,...row})=>{void key;return row;})});};
   const upload=async(file?:File)=>{if(!file||busy)return;setError('');
     if(file.size>2097152){setError('Choose a receipt up to 2 MB.');return;}
@@ -40,18 +50,24 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
     {deposit&&picker('Client','client',party,setParty,rows.some(r=>r.type==='advance'))}
     <fieldset className="split-box"><legend>{deposit?'Deposit details':sale?'What did you sell?':bill?'What is the bill for?':'What did you pay for?'}</legend>
     {rows.map((r,i)=><div className={'split-row'+(deposit?' deposit-row':'')} key={r.key}><label>Amount ({currency})<input aria-label={'Amount for row '+(i+1)} inputMode="decimal" placeholder="0.00" required maxLength={22} value={r.amount} onChange={e=>update(r.key,{amount:e.target.value})}/></label>
-      {deposit&&<label>Category<select required value={r.type??''} onChange={e=>update(r.key,{type:e.target.value,target:'',source:'',category:'',party:'',originalAmount:'',sourceRate:''})}>
+      {deposit&&<label>Category<select required value={r.type??''} onChange={e=>update(r.key,{type:e.target.value,target:'',source:'',category:'',party:'',originalAmount:'',sourceRate:'',fee:'',paymentTax:'',additionalCharges:''})}>
         <option value="">Choose why money came in</option><option value="receipt">Payment for an invoice</option><option value="advance">Client advance for future work</option><option value="sale">Paid for delivered work</option><option value="contribution">Money a partner put in</option><option value="transfer">Transfer from another account</option></select></label>}
       {(!deposit||r.type==='sale')&&<RecordPicker {...common} label={deposit?'Sale category':'Category'} required entity={sale||deposit?'sale-category':'expense-category'} value={r.category} onChange={category=>update(r.key,{category})}
-        choices={categoryNames(events,sale||deposit).map(v=>({value:v,label:v}))}/>}
+        choices={categoryOptions(events,sale||deposit)}/>}
       {deposit&&r.type==='receipt'&&<RecordPicker {...common} label="Invoice" required value={r.target??''} onChange={target=>update(r.key,{target,originalAmount:''})} choices={events.filter(v=>v.kind==='invoice'&&openAmount(events,v)>0n&&(!party||v.party===party)).map(v=>({value:v.id,label:v.number+' · '+v.detail+' · '+money(openAmount(events,v),asCurrency(v))}))}/>}
       {deposit&&r.type==='contribution'&&picker('Partner','partner',r.party??'',party=>update(r.key,{party}),true)}
       {deposit&&r.type==='transfer'&&<RecordPicker {...common} label="From account" entity="account" required value={r.source??''} onChange={source=>update(r.key,{source,originalAmount:'',sourceRate:''})} choices={options('account').filter(o=>o.value!==account)}/>}
+      {deposit&&['receipt','advance','sale'].includes(r.type??'')&&(['fee','paymentTax','additionalCharges'] as const).map((field,index)=><label key={field}>{['Fee deducted','Tax deducted','Other charges deducted'][index]} ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={r[field]??''} onChange={e=>update(r.key,{[field]:e.target.value})}/></label>)}
       {deposit&&(()=>{const other=events.find(v=>v.id===(r.type==='receipt'?r.target:r.type==='transfer'?r.source:undefined));if(!other||other.currency===currency)return null;
         return <><label>{r.type==='receipt'?'Amount paid on invoice':'Amount sent'} ({other.currency})<input required inputMode="decimal" value={r.originalAmount??''} onChange={e=>update(r.key,{originalAmount:e.target.value})}/></label>
         {r.type==='transfer'&&other.currency!==base&&<label>{other.currency} for 1 {base}<input required inputMode="decimal" value={r.sourceRate??''} onChange={e=>update(r.key,{sourceRate:e.target.value})}/></label>}</>;})()}
       {rows.length>1&&<button type="button" className="linkbutton" aria-label={'Remove row '+(i+1)} onClick={()=>setRows(prev=>prev.filter(x=>x.key!==r.key))}>Remove</button>}</div>)}
     <button type="button" className="subbutton" disabled={rows.length>=20} onClick={()=>{setRows(old=>[...old,{key:next,amount:'',category:''}]);setNext(n=>n+1);}}>+ Add split</button></fieldset>
+    {sale&&<fieldset className="split-box"><legend>Deductions from the payment</legend><div className="fields">
+      <label>Fee deducted ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={fee} onChange={e=>setFee(e.target.value)}/></label>
+      <label>Tax deducted ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={paymentTax} onChange={e=>setPaymentTax(e.target.value)}/></label>
+      <label>Other charges deducted ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={additionalCharges} onChange={e=>setAdditionalCharges(e.target.value)}/></label>
+      </div><small>Enter amounts deducted from the sale. They are recorded as expenses.</small></fieldset>}
     <button type="button" className="details-toggle" aria-expanded={details} onClick={()=>{const unfinished=extra.current?.querySelector<HTMLInputElement>('input:invalid');if(unfinished){unfinished.reportValidity();return;}setDetails(!details);}}>{details?'Hide extra details':'Show extra details'}</button>
     {details&&<div ref={extra} className="fields extra-details"><label>{deposit?'Deposit name':sale?'Sale name':'Expense name'}<input maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/></label>
       {!deposit&&picker(sale?'Client':'Supplier',sale?'client':'supplier',party,setParty)}
@@ -66,7 +82,8 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
         {options('document').length>0&&<RecordPicker {...common} label="Saved file" choices={options('document')} value={attachment} onChange={setAttachment}/>}
       </div></div>}
     {localError&&<p role="alert" className="alert">{localError}</p>}
-    <div className="tx-total"><span>{deposit?'Deposit total':sale?'Sale total':bill?'Bill total':'Expense total'}</span><strong aria-live="polite">{invalid?'Check amounts':money(total,currency)}</strong></div>
+    <div className="tx-total"><span>{deposit?'Gross deposit':sale?'Gross sale':bill?'Bill total':'Expense total'}</span><strong aria-live="polite">{invalid?'Check amounts':money(total,currency)}</strong></div>
+    {(sale||deposit)&&<div className="tx-total"><span>Net received after deductions</span><strong aria-live="polite">{invalid||invalidCharges?'Check amounts':money(total-deducted,currency)}</strong></div>}
     <div className="form-actions"><button type="submit" disabled={busy} className="primary">{busy?'Saving…':submitLabel??(deposit?'Save deposit':sale?'Save sale':bill?'Save bill':'Save expense')}</button><button type="button" disabled={busy} onClick={cancel} className="secondary">Cancel</button></div>
   </form>;
 }

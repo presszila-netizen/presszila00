@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {balance,cashCode,categoryLabel,categoryOptions,financials,openAmount,prepare,type Event,type Fields} from '../accounts/domain/books';
+import {dashboardCharts} from '../accounts/domain/dashboard-charts';
+import {changeStamp,editValues,projectRecords} from '../accounts/domain/record-changes';
+import {paymentDeductions} from '../accounts/domain/reports';
+import {buildReport} from '../accounts/domain/report-center';
+import {defaultOptions} from '../accounts/domain/report-catalog';
+
+const date='2026-08-05';
+function books(){
+  let events:Event[]=[],seq=0;
+  const save=(kind:string,fields:Fields)=>{
+    const rows=prepare(events,kind,fields,'test-'+(++seq));
+    events=projectRecords([...events,...rows]);
+    return rows[0];
+  };
+  save('setup',{date:'2026-01-01',title:'Fixture',currency:'USD'});
+  const bank=events.find(e=>e.kind==='account')!;
+  const client=save('client',{date,title:'Client'});
+  return {save,bank,client,get events(){return events;}};
+}
+
+test('old sales remain visible and August can be selected',()=>{
+  const b=books();
+  b.save('sale',{date,account:b.bank.id,amount:'1000',category:'PR placements'});
+  assert.equal(financials(b.events).income,100000n);
+  assert.equal(dashboardCharts(b.events,'2026-08-31',12).monthly[0].amount,100000n);
+  assert.equal(dashboardCharts(b.events,'2026-12-10',12).monthly[2].range.from,'2026-09-01');
+});
+
+test('renaming a used child category keeps existing financial entries',()=>{
+  const b=books();
+  const parent=b.save('sale-category',{date,title:'Media'});
+  const child=b.save('sale-category',{date,title:'Press release',parentCategory:'Media'});
+  const sale=b.save('sale',{date,account:b.bank.id,amount:'1',category:'Press release'});
+  b.save('record-edit',{date,target:child.id,expected:changeStamp(child),reason:'Rename',values:{title:'Articles',parentCategory:'Media'}});
+  const updated=b.events.find(e=>e.id===child.id)!;
+  assert.equal(updated.categoryKey,'Press release');
+  assert.equal(categoryLabel(b.events,true,'Press release'),'Media / Articles');
+  assert.ok(categoryOptions(b.events,true).some(c=>c.value==='Press release'&&c.label==='Media / Articles'));
+  assert.equal(b.events.find(e=>e.id===sale.id)?.journal?.find(l=>l.account_id==='income/Press release')?.functional_minor,'100');
+  assert.throws(()=>b.save('record-delete',{date,target:updated.id,expected:changeStamp(updated),reason:'Remove'}),/Other entries use/);
+  assert.throws(()=>b.save('record-edit',{date,target:parent.id,expected:changeStamp(parent),reason:'Move',values:{title:'Media',parentCategory:'Press release'}}),/own parent/);
+  const unused=b.save('expense-category',{date,title:'Temporary'});
+  b.save('record-delete',{date,target:unused.id,expected:changeStamp(unused),reason:'Remove unused'});
+  assert.ok(!b.events.some(e=>e.id===unused.id));
+});
+
+test('built-in categories can be renamed or removed without changing historical postings',()=>{
+  const b=books();
+  const sale=b.save('sale',{date,account:b.bank.id,amount:'25',category:'PR placements'});
+  const builtIn=b.save('sale-category',{date,title:'PR placements',defaultCategory:'PR placements'});
+  b.save('record-edit',{date,target:builtIn.id,expected:changeStamp(builtIn),reason:'Rename',values:{title:'Press placements'}});
+  assert.equal(categoryLabel(b.events,true,'PR placements'),'Press placements');
+  assert.ok(categoryOptions(b.events,true).some(c=>c.value==='PR placements'&&c.label==='Press placements'));
+  assert.equal(b.events.find(e=>e.id===sale.id)?.journal?.find(l=>l.account_id==='income/PR placements')?.functional_minor,'2500');
+  const unused=b.save('expense-category',{date,title:'Software',defaultCategory:'Software'});
+  b.save('record-delete',{date,target:unused.id,expected:changeStamp(unused),reason:'Remove'});
+  assert.ok(!categoryOptions(b.events,false).some(c=>c.value==='Software'));
+  const archived=b.events.find(e=>e.id===unused.id)!;
+  b.save('record-restore',{date,target:archived.id,expected:changeStamp(archived),reason:'Restore'});
+  assert.ok(categoryOptions(b.events,false).some(c=>c.value==='Software'));
+});
+
+test('sale deductions preserve gross income and show the net cash and costs',()=>{
+  const b=books();
+  const sale=b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',fee:'10',paymentTax:'25',additionalCharges:'5'});
+  const totals=financials(b.events);
+  assert.equal(totals.income,50000n);
+  assert.equal(totals.cash,46000n);
+  assert.equal(totals.expenses,4000n);
+  assert.equal(totals.profit,46000n);
+  assert.deepEqual(paymentDeductions(b.events,[sale]).map(item=>item.amount),[1000n,2500n,500n]);
+  assert.equal(sale.journal?.find(l=>l.account_id==='payment-tax')?.functional_minor,'2500');
+  assert.equal(editValues(sale,b.events).paymentTax,'25.00');
+  const report=buildReport(b.events,'Expense register',defaultOptions('2026-08-01','2026-08-31'));
+  assert.ok(report.rows.some(row=>row.includes('Payment tax')&&JSON.stringify(row).includes('25.00')));
+  assert.throws(()=>b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',paymentTax:'500'}),/less than/);
+});
+
+test('invoice payment settles gross without posting revenue twice',()=>{
+  const b=books();
+  const invoice=b.save('invoice',{date,due:'2026-08-20',party:b.client.id,title:'Work',currency:'USD',items:[{description:'Work',quantity:1,unit:'500'}],confirmed:true});
+  const before=financials(b.events);
+  const receipt=b.save('receipt',{date,target:invoice.id,account:b.bank.id,amount:'500',fee:'10',paymentTax:'25',additionalCharges:'5',reference:'Payment'});
+  const after=financials(b.events);
+  assert.equal(openAmount(b.events,invoice),0n);
+  assert.equal(after.income-before.income,0n);
+  assert.equal(after.cash-before.cash,46000n);
+  assert.equal(after.expenses-before.expenses,4000n);
+  assert.equal(receipt.journal?.find(l=>l.account_id===cashCode(b.bank.id))?.amount_minor,'46000');
+  const report=buildReport(b.events,'Payment processing',defaultOptions('2026-08-01','2026-08-31'));
+  assert.ok(report.headings.includes('Tax deducted'));
+  assert.ok(report.rows.some(row=>JSON.stringify(row).includes('460.00')));
+});
+
+test('cross-currency receipt and its editable gross include all deductions',()=>{
+  const b=books();
+  const account=b.save('account',{date,title:'PKR account',currency:'PKR'});
+  const invoice=b.save('invoice',{date,due:'2026-08-20',party:b.client.id,title:'Work',currency:'USD',items:[{description:'Work',quantity:1,unit:'500'}],confirmed:true});
+  const before=financials(b.events);
+  const receipt=b.save('receipt',{date,target:invoice.id,account:account.id,amount:'500',received:'140000',fee:'2800',paymentTax:'7000',additionalCharges:'1400',rate:'280',reference:'Payment'});
+  assert.equal(financials(b.events).expenses-before.expenses,4000n);
+  assert.equal(balance([receipt],cashCode(account.id),'PKR'),12880000n);
+  assert.equal(receipt.journal?.filter(l=>l.account_id==='fx-gain'||l.account_id==='fx-loss').length,0);
+  assert.equal(editValues(receipt,b.events).received,'140000.00');
+});
+
+test('split deposits reconcile at the net amount and keep deduction details on edit',()=>{
+  const b=books();
+  const deposit=b.save('deposit',{date,account:b.bank.id,party:b.client.id,amount:'300',splits:[
+    {type:'sale',category:'PR placements',amount:'100',fee:'10',paymentTax:'5',additionalCharges:'2'},
+    {type:'advance',amount:'200',fee:'3',paymentTax:'2'},
+  ]});
+  assert.equal(deposit.amount,'27800');
+  assert.equal(balance(b.events,cashCode(b.bank.id),'USD'),27800n);
+  const rows=editValues(deposit,b.events).splits as Fields[];
+  assert.equal(rows[0].paymentTax,'5.00');
+  assert.equal(rows[1].fee,'3.00');
+  const statement=b.save('statement',{date,account:b.bank.id,status:'in',amount:'278',reference:'Statement'});
+  b.save('match',{date,target:statement.id,destination:deposit.id});
+});

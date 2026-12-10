@@ -1,5 +1,5 @@
 import {accountKind,accountName,asCurrency,balance,cashCode,financials,openAmount,workspaceCurrency,type Event} from './books';
-import {typeLabel,saleKinds,expenseKinds} from './reports';
+import {typeLabel,saleKinds,expenseKinds,paymentDeductions} from './reports';
 import {decimal,signed,type ReportResult,type Style} from './report-data';
 import type {Cell} from './files/table';
 import {formatMinor} from './accounting/money';
@@ -65,13 +65,13 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
     }
     for(const [c,x] of aggregate){const vals:Cell[]=Array(t.headings.length).fill('');vals[0]='Total outstanding';vals[4]=c;vals[vals.length-1]=decimal(x.n,asCurrency(x.events[0]));row(vals,x.events,'subtotal');}
   }else if(name==='Payment processing'||name==='Credit card processing'){
-    t.headings=['Date','Client','Receiving account','Currency','Gross received','Recorded fee','Net received'];
-    const sums=new Map<string,{gross:bigint;fee:bigint;refs:Event[]}>();
+    t.headings=['Date','Client','Receiving account','Currency','Gross received','Fee','Tax deducted','Other charges','Net received'];
+    const sums=new Map<string,{gross:bigint;fee:bigint;tax:bigint;charges:bigint;refs:Event[]}>();
     for(const e of period.filter(e=>(e.kind==='receipt'||e.kind==='advance')&&(name!=='Credit card processing'||e.method==='Card'))){
       const a=byId.get(e.account??'');if(!a)continue;const c=asCurrency(a),fee=BigInt(e.fee??0),line=e.journal?.find(l=>l.account_id===cashCode(a.id));if(!line)continue;
-      const net=BigInt(line.amount_minor),gross=net+fee;row([e.date,person(e.party),a.title,c,decimal(gross,c),decimal(fee,c),decimal(net,c)],[e]);
-      const x=sums.get(c)??{gross:0n,fee:0n,refs:[]};x.gross+=gross;x.fee+=fee;x.refs.push(e);sums.set(c,x);}
-    for(const [c,x] of sums){const currency=asCurrency(byId.get(x.refs[0].account!)!);row(['Total','','',c,decimal(x.gross,currency),decimal(x.fee,currency),decimal(x.gross-x.fee,currency)],x.refs,'subtotal');}
+      const tax=BigInt(e.paymentTax??0),charges=BigInt(e.additionalCharges??0),net=BigInt(line.amount_minor),gross=net+fee+tax+charges;row([e.date,person(e.party),a.title,c,decimal(gross,c),decimal(fee,c),decimal(tax,c),decimal(charges,c),decimal(net,c)],[e]);
+      const x=sums.get(c)??{gross:0n,fee:0n,tax:0n,charges:0n,refs:[]};x.gross+=gross;x.fee+=fee;x.tax+=tax;x.charges+=charges;x.refs.push(e);sums.set(c,x);}
+    for(const [c,x] of sums){const currency=asCurrency(byId.get(x.refs[0].account!)!);row(['Total','','',c,decimal(x.gross,currency),decimal(x.fee,currency),decimal(x.tax,currency),decimal(x.charges,currency),decimal(x.gross-x.fee-x.tax-x.charges,currency)],x.refs,'subtotal');}
   }else if(name==='General journal'||name==='General ledger'||name==='Cash movements'){
     const isJournal=name==='General journal';
     t.headings=isJournal?['Date','Account','Debit ('+base+')','Credit ('+base+')']:['Date','Transaction','Debit ('+base+')','Credit ('+base+')','Balance · debit less credit'];
@@ -85,6 +85,15 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
   }else if(name==='Sales register'||name==='Expense register'){
     t.headings=['Date','Type','Name or number','Client / supplier','Currency','Amount'];const kinds=name==='Sales register'?saleKinds:expenseKinds;
     for(const e of period.filter(e=>kinds.includes(e.kind))){const c=asCurrency(e);row([e.date,typeLabel(e.kind),e.number??e.title,person(e.party),c,decimal(e.amount!,c)],[e]);tally(e.kind+' '+c,BigInt(e.amount!),e);}
+    if(name==='Expense register'){
+      const deductionTotals=new Map<string,{label:string;currency:typeof base;amount:bigint;events:Event[]}>();
+      for(const item of paymentDeductions(all,period)){
+        row([item.event.date,item.label,item.event.number??item.event.title,person(item.event.party),item.currency,decimal(item.amount,item.currency)],[item.event]);
+        const key=item.label+' '+item.currency,total=deductionTotals.get(key)??{label:item.label,currency:item.currency,amount:0n,events:[]};
+        total.amount+=item.amount;total.events.push(item.event);deductionTotals.set(key,total);
+      }
+      for(const total of deductionTotals.values())row(['',total.label+' total','','',total.currency,decimal(total.amount,total.currency)],total.events,'subtotal');
+    }
     for(const x of aggregate.values()){const e=x.events[0],c=asCurrency(e);row(['',typeLabel(e.kind)+' total','','',c,decimal(x.n,c)],x.events,'subtotal');}
   }else if(name==='Account balances'||name==='Trial balance'||name==='Partner balances'||name==='Campaign profitability'){
     if(name==='Trial balance'){
