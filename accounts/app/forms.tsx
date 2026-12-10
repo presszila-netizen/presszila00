@@ -4,7 +4,7 @@ import {isAudit} from '../domain/record-changes';
 import {useState,type FormEvent} from 'react';
 import {RecordPicker,type InlineSave} from './record-picker';
 import {parseMinor,formatMinor} from '../domain/accounting/money';
-import {activeDraft,asCurrency,campaigns,currencies,money,openAmount,workspaceCurrency,type Event,type Fields} from '../domain/books';
+import {activeDraft,asCurrency,campaigns,categoryOptions,currencies,money,openAmount,workspaceCurrency,type Event,type Fields} from '../domain/books';
 
 export const actions:Record<string,string>={
   'time-entry':'Log time','custom-invoice':'Custom invoice','show-invoice':'Invoice details','invoice-payment':'Add payment',deposit:'Add deposit',sale:'Add sale', 'charge-client':'Invoice a client for a cost',setup:'Create test books',client:'Add client',supplier:'Add supplier',partner:'Add partner',campaign:'Create campaign','campaign-status':'Update campaign',
@@ -12,6 +12,8 @@ export const actions:Record<string,string>={
   credit:'Issue credit note',refund:'Refund advance',bill:'Add unpaid bill',expense:'Add expense','bill-payment':'Pay supplier bill',
   account:'Add account',opening:'Record opening balance',transfer:'Transfer funds',contribution:'Money a partner put in',drawings:'Money a partner took out',
   'partner-expense':'Record partner-paid expense',reimbursement:'Reimburse partner',statement:'Add statement line',match:'Match statement line','period-lock':'Set period lock',
+  'sale-category':'Add income category','expense-category':'Add expense category',
+  'payment-expense-name':'Rename payment category',
 };
 export const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Karachi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 type Choice={value:string;label:string};
@@ -34,6 +36,8 @@ function fieldList(kind:string,events:Event[],v:Record<string,string|boolean>,co
     {key:'legal',label:company?'Legal or billing details for invoices':'Legal or billing details for test invoices',kind:'long',optional:true},{key:'instructions',label:company?'Payment instructions':'Test payment instructions',kind:'long',optional:true},
     {key:'samples',label:'Include a fictional client, supplier and unpaid invoice of 300 in my chosen currency',kind:'check',optional:true}];
   if(['client','supplier','partner','campaign','account'].includes(kind))return [text('title',kind==='account'?'Account name':'Name'),...(kind==='account'?[currencyPicker()]:[]),...(kind==='partner'?[text('partnerRole','Role title (optional)',true)]:[]),{...text('detail','Notes or contact details',true),kind:'long'},d];
+  if(kind==='sale-category'||kind==='expense-category')return [text('title','Category name'),pick('parentCategory','Parent category',categoryOptions(events,kind==='sale-category'),true),d];
+  if(kind==='payment-expense-name')return [text('title','Category name')];
   if(kind==='time-entry')return [d,text('title','Work done'),amt('minutes','Minutes worked'),pick('party','Client',list('client'),true,'client'),cmp()];
   if(kind==='campaign-status')return [pick('target','Campaign',list('campaign'),false,'campaign'),pick('status','Delivery stage',choices(campaigns)),text('reference','Delivery link or reference',true),d];
   if(kind==='draft'||kind==='invoice')return [party('client'),text('title','Invoice title'),currencyPicker(),...rate(v.currency),d,asDate('due','Due date'),cmp(),
@@ -41,7 +45,8 @@ function fieldList(kind:string,events:Event[],v:Record<string,string|boolean>,co
   if(kind==='issue-draft')return [pick('target','Draft',rows('draft').filter(e=>activeDraft(events,e)).map(e=>({value:e.id,label:e.title}))),d,{key:'confirmed',label:'I confirm that the service has been delivered.',kind:'check'}];
   if(kind==='receipt'||kind==='advance')return [kind==='receipt'?pick('target','Open invoice',open('invoice')):party('client'),acc(),pick('method','Payment method',choices(['Card','Bank transfer','Cash','PayPal','Other']),true),
     amt('amount',kind==='receipt'?'Amount paid towards invoice ('+(inv?.currency??c)+')':'Amount received before fees ('+(a?.currency??c)+')'),
-    ...(kind==='receipt'&&a&&inv&&inv.currency!==a.currency?[amt('received','Actual gross received ('+a.currency+')')]:[]),amt('fee','Actual fee ('+(a?.currency??c)+')',true),
+    ...(kind==='receipt'&&a&&inv&&inv.currency!==a.currency?[amt('received','Actual gross received ('+a.currency+')')]:[]),amt('fee','Payment fee deducted ('+(a?.currency??c)+')',true),
+    amt('paymentTax','Tax deducted ('+(a?.currency??c)+')',true),amt('additionalCharges','Other charges deducted ('+(a?.currency??c)+')',true),
     ...rate(a?.currency),evidence(),d];
   if(kind==='apply-advance')return [pick('destination','Available advance',open('advance')),pick('target','Open invoice',open('invoice')),amt('amount','Amount to use'),d];
   if(kind==='credit'||kind==='refund')return [pick('target',kind==='credit'?'Open invoice':'Unused advance',open(kind==='credit'?'invoice':'advance')),
@@ -72,10 +77,24 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
   const fields=fieldList(kind,events,v,company).filter(f=>!company||f.key!=='samples');
   const change=(k:string,val:string|boolean)=>setV(old=>({...old,[k]:val}));
   const invoice=kind==='invoice'||kind==='draft';
+  const payment=kind==='receipt'||kind==='advance';
+  const receiving=events.find(e=>e.kind==='account'&&e.id===v.account);
+  const paymentCurrency=receiving?asCurrency(receiving):base;
+  const paymentInvoice=events.find(e=>e.kind==='invoice'&&e.id===v.target);
+  const grossText=kind==='receipt'&&receiving&&paymentInvoice&&asCurrency(paymentInvoice)!==paymentCurrency?v.received:v.amount;
+  let netReceived:bigint|null=null;
+  if(payment&&typeof grossText==='string'&&grossText){
+    try{
+      const gross=parseMinor(grossText,paymentCurrency);
+      const charges=['fee','paymentTax','additionalCharges'].map(key=>parseMinor(String(v[key]||'0'),paymentCurrency));
+      if(gross>0n&&charges.every(n=>n>=0n)&&charges.reduce((sum,n)=>sum+n,0n)<gross)netReceived=gross-charges.reduce((sum,n)=>sum+n,0n);
+    }catch{/* The server validates incomplete amounts on submission. */}
+  }
   let invoiceTotal:bigint|null=0n;
   if(invoice){try{for(const line of lines){const q=Number(line.quantity);if(!Number.isInteger(q)||q<1||q>999)throw Error();const unit=parseMinor(line.unit||'0',base);if(unit<0n)throw Error();invoiceTotal+=BigInt(q)*unit;}}catch{invoiceTotal=null;}}
   function submit(e:FormEvent){e.preventDefault();if(busy)return;const values:Fields={};
     for(const f of fields)values[f.key]=v[f.key]??(f.kind==='check'?false:'');
+    if(kind==='payment-expense-name')values.date=now;
     if(invoice)values.items=lines;void onSave(kind,values);}
   return <form id={formId} onSubmit={submit} className="entry-form">
     <div className="fields">{fields.map(f=>f.entity?<RecordPicker key={f.key} label={f.label} choices={f.choices??[]} entity={f.entity} value={String(v[f.key]??'')} required={!f.optional} busy={busy} date={String(v.date)} base={base} save={onSave} onChange={val=>change(f.key,val)}/>:<label key={f.key} className={f.kind==='long'||f.kind==='check'?'wide':''}>
@@ -95,6 +114,7 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
       {lines.length>1&&<button type="button" className="linkbutton" onClick={()=>setLines(old=>old.filter((_,n)=>n!==i))}>Remove</button>}</div>)}
       <button type="button" className="subbutton" disabled={lines.length>=20} onClick={()=>setLines(old=>[...old,{description:'',quantity:'1',unit:''}])}>Add line item</button></fieldset>}
     {invoice&&<div className="tx-total"><span>Invoice total</span><strong aria-live="polite">{invoiceTotal===null?'Check amounts':money(invoiceTotal,String(v.currency) as typeof base)}</strong></div>}
+    {payment&&<div className="tx-total"><span>Net received after deductions</span><strong aria-live="polite">{netReceived===null?'Enter valid amounts':money(netReceived,paymentCurrency)}</strong></div>}
     <div className="form-actions"><button className="primary" disabled={busy}>{busy?'Saving…':submitLabel??actions[kind]}</button>{onCancel&&<button className="secondary" type="button" onClick={onCancel} disabled={busy}>Cancel</button>}</div>
   </form>;
 }

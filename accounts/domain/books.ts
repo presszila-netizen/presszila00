@@ -1,27 +1,44 @@
 import {companyLogo,logoMime,suppliedLogo} from './brand';
 import {directoryKinds,editableRows,references,isAudit,projectRecords,describeRecord,changeStamp} from './record-changes';
 import {accents,invoiceAmounts} from './invoice-math';
-import { CURRENCY_SCALE,convertMinorInverse,divideRoundHalfEven,formatMinor,parseMinor,parseRate,type Currency } from './accounting/money';
+import { CURRENCY_SCALE,convertMinor,convertMinorInverse,divideRoundHalfEven,formatMinor,parseMinor,parseRate,type Currency } from './accounting/money';
 import { entry,issuedInvoice,settleForeignReceivable,transferBetweenAccounts,type ValuedAmount } from './accounting/builders';
 import { validateJournal, type PostingLine } from './accounting/posting';
+import {paymentExpenseLabel} from './payment-expenses';
 
 export const currencies=Object.keys(CURRENCY_SCALE) as Currency[];
 export const campaigns=['Inquiry','Quoted','Booked','Content pending','Drafting','Client review','Submitted','Published','Completed','On hold','Cancelled','Refunded'];
 export const categories=['Publication fees','Writers and editors','Design and freelancers','Campaign delivery','Software','Marketing','Hosting','Payroll','Bank charges','Other overhead'];
 export const saleCategories=['PR placements','Campaign services','Branding','Retainers','Other services'];
-export function categoryNames(events:Event[],sale:boolean){
+export function categoryOptions(events:Event[],sale:boolean,includeArchived=false){
   const kind=sale?'sale-category':'expense-category';
-  return [...(sale?saleCategories:categories),...events.filter(e=>e.kind===kind&&!e.archived).map(e=>e.title)];
+  const custom=events.filter(e=>e.kind===kind);
+  const customized=new Set(custom.map(e=>e.categoryKey??e.title));
+  const defaults=(sale?saleCategories:categories).filter(title=>!customized.has(title)).map(title=>({value:title,title,parent:'',archived:false}));
+  const all=[...defaults,...custom.map(e=>({value:e.categoryKey??e.title,title:e.title,parent:e.parentCategory??'',archived:!!e.archived}))];
+  const byKey=new Map(all.map(c=>[c.value,c]));
+  const label=(key:string,seen=new Set<string>()):string=>{
+    const item=byKey.get(key);if(!item||seen.has(key))return key;
+    seen.add(key);
+    return item.parent?label(item.parent,seen)+' / '+item.title:item.title;
+  };
+  return all.filter(item=>includeArchived||!item.archived).map(item=>({value:item.value,label:label(item.value)}));
+}
+export function categoryNames(events:Event[],sale:boolean){
+  return categoryOptions(events,sale).map(item=>item.value);
+}
+export function categoryLabel(events:Event[],sale:boolean,key:string){
+  return categoryOptions(events,sale,true).find(item=>item.value===key)?.label??key;
 }
 export type Item={itemName?:string;description:string;quantity:number;unit:string};
 export type Event={
-  id:string;kind:string;date:string;title:string;companyBooks?:boolean;recordedBy?:string; currency?:Currency; amount?:string; fee?:string; number?:string;
+  id:string;kind:string;date:string;title:string;companyBooks?:boolean;recordedBy?:string; currency?:Currency; amount?:string; fee?:string; paymentTax?:string; additionalCharges?:string; accountRate?:string; number?:string;
   party?:string; target?:string; account?:string; destination?:string; due?:string; status?:string; campaign?:string;
-  reference?:string; terms?:string; instructions?:string; legal?:string; detail?:string; category?:string;
+  reference?:string; terms?:string; instructions?:string; legal?:string; detail?:string; category?:string; categoryKey?:string; parentCategory?:string;
   splits?:{category:string;amount:string}[]; notes?:string; tags?:string[]; billTo?:string; taxReview?:boolean; attachment?:string; billedExpense?:string;
   sender?:string; billingAddress?:string; partnerRole?:string; accent?:keyof typeof accents; logo?:string; logoAsset?:boolean; previousDraft?:string; parentDeposit?:string;
   subtotal?:string; discount?:string; tax?:string; taxPercent?:string; wantedNumber?:string;
-  archived?:boolean;edition?:string;originalKind?:string;changes?:Partial<Pick<Event,'title'|'date'|'currency'|'detail'|'partnerRole'|'status'|'minutes'|'party'|'campaign'|'account'|'amount'|'reference'|'target'>>;
+  archived?:boolean;edition?:string;originalKind?:string;changes?:Partial<Pick<Event,'title'|'date'|'currency'|'detail'|'partnerRole'|'status'|'minutes'|'party'|'campaign'|'account'|'amount'|'reference'|'target'|'categoryKey'|'parentCategory'>>;
   changeBefore?:Fields;replaces?:string;method?:string;minutes?:number;items?:Item[]; journal?:PostingLine[]; object?:string; mime?:string; bytes?:number; digest?:string;
 };
 export type Fields=Record<string,unknown>;
@@ -77,6 +94,20 @@ function allocated(events:Event[],doc:Event,n:bigint,code:string,date:string):Va
 function withCarrying(v:ValuedAmount,n:bigint,carrying:bigint):ValuedAmount{
   return {...v,amountMinor:n,functionalMinor:carrying,rate:carrying?scaleRate(carrying,n):'0.000000000000000001',rateSource:v.rateSource+' · allocated'};
 }
+function paymentParts(gross:ValuedAmount,fee:bigint,tax:bigint,charges:bigint){
+  const deductions=fee+tax+charges;
+  if(deductions>=gross.amountMinor)return fail('Payment fee, tax and extra charges must add up to less than the gross amount.');
+  if(!deductions)return [gross,undefined,undefined,undefined];
+  let cumulative=0n,carried=0n;
+  return [gross.amountMinor-deductions,fee,tax,charges].map(n=>{
+    if(!n)return undefined;
+    cumulative+=n;
+    const next=divideRoundHalfEven(gross.functionalMinor*cumulative,gross.amountMinor);
+    const part=withCarrying(gross,n,next-carried);
+    carried=next;
+    return part;
+  });
+}
 export function activeDraft(events:Event[],e:Event){
   return e.kind==='draft'&&!events.some(x=>x.previousDraft===e.id||((x.kind==='invoice'||x.originalKind==='invoice')&&x.target===e.id));
 }
@@ -105,6 +136,19 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
   const optional=(type:string,key:string)=>{const v=str(f,key,110,false);return v?find(type,v).id:undefined;};
   const account=(key='account')=>ref('account',key);
   const note=(key:string,max=400)=>str(f,key,max,false);
+  const categoryParent=(categoryKind:string,parent:string,key:string,existingParent='')=>{
+    if(!parent)return '';
+    const sale=categoryKind==='sale-category';
+    if(!categoryNames(events,sale).includes(parent)&&parent!==existingParent)return fail('Choose an available parent category.');
+    const seen=new Set([key]);
+    let current=parent;
+    while(current){
+      if(seen.has(current))return fail('A category cannot be its own parent or a child of itself.');
+      seen.add(current);
+      current=events.find(e=>e.kind===categoryKind&&(e.categoryKey??e.title)===current)?.parentCategory??'';
+    }
+    return parent;
+  };
   const stamp=(e:Omit<Event,'id'|'date'>):Event=>({...e,id,date});
   const posted=(e:Event,lines:PostingLine[])=>{
     const lock=events.findLast(row=>row.kind==='period-lock')?.due;
@@ -127,6 +171,13 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
   }
   if(!events.length)return fail('Create your test books first.');
   if(events.some(e=>e.id===id||(e.kind==='record-delete'&&e.target===id)))return fail('This record identifier is already in use.');
+  if(kind==='payment-expense-name'){
+    const title=str(f,'title',80);
+    if(title.includes('/')||categoryOptions(events,false,true).some(category=>category.value.toLowerCase()===title.toLowerCase())||
+      events.some(e=>e.kind==='expense-category'&&e.title.toLowerCase()===title.toLowerCase()))
+      return fail('Choose a different expense category name without a slash.');
+    return [stamp({kind,title})];
+  }
   if(kind==='company-logo'){
     if(typeof f.expectedLogo!=='string'||f.expectedLogo!==companyLogo(events))throw new BookError('The company logo changed. Refresh and review it before saving.',409);
     if(typeof f.logo!=='string')return fail('Choose a logo or confirm removal.');
@@ -148,6 +199,8 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     if(kind==='record-delete'){
       if(!(directory||editableRows.includes(r.kind)||r.kind==='match'||(r.kind==='draft'&&activeDraft(events,r))))return fail('Use the correction option for this record.');
       if(used)return fail('Other entries use this record. Archive it or remove its links first.');
+      const builtIn=(r.kind==='sale-category'?saleCategories:r.kind==='expense-category'?categories:[]).includes(r.categoryKey??'');
+      if(builtIn)return [stamp({...info,kind:'record-archive',title:'Removed '+r.title})];
       return [stamp({...info,kind,title:'Deleted '+r.title,previousDraft:r.previousDraft})];
     }
     if(kind==='record-edit'){
@@ -158,9 +211,16 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
         if(r.kind==='document'&&/[/\\]/.test(title))return fail('Choose a file name without slashes.');
         const curr=r.kind==='account'?currency(str(v,'currency',3)):undefined;
         if(used&&r.kind==='account'&&curr!==r.currency)return fail('This account already has entries. Its currency is fixed.');
-        if(r.kind.endsWith('-category')&&title!==r.title&&(used||title.includes('/')||title.length>80||categoryNames(events.filter(e=>e.id!==r.id),r.kind==='sale-category').some(n=>n.toLowerCase()===title.toLowerCase())))return fail('Used category names stay on their original entries. Choose an unused name for a new category.');
+        if(r.kind.endsWith('-category')){
+          const others=events.filter(e=>e.id!==r.id);
+          const names=categoryOptions(others,r.kind==='sale-category',true);
+          if(title.includes('/')||title.length>80||names.some(n=>n.value!==(r.categoryKey??r.title)&&n.value.toLowerCase()===title.toLowerCase())||
+             others.some(e=>e.kind===r.kind&&e.title.toLowerCase()===title.toLowerCase())||
+             (r.kind==='expense-category'&&title.toLowerCase()===paymentExpenseLabel(events).toLowerCase()))return fail('Choose a different category name, up to 80 characters without a slash.');
+        }
         if(events.some(e=>e.id!==r.id&&e.kind===r.kind&&e.title.toLowerCase()===title.toLowerCase()&&e.currency===curr))return fail('That name is already in use.');
-        changes={title,detail,...(r.kind==='partner'&&v.partnerRole!==undefined?{partnerRole:str(v,'partnerRole',50,false)}:{}),...(curr?{currency:curr}:{})};
+        changes={title,detail,...(r.kind==='partner'&&v.partnerRole!==undefined?{partnerRole:str(v,'partnerRole',50,false)}:{}),...(curr?{currency:curr}:{}),
+          ...(r.kind.endsWith('-category')?{categoryKey:r.categoryKey??r.title,parentCategory:categoryParent(r.kind,v.parentCategory===undefined?(r.parentCategory??''):str(v,'parentCategory',80,false),r.categoryKey??r.title,r.parentCategory??'')}:{})};
       }else{
         if(used)return fail('Remove the linked match before editing this line.');
         const [revised]=prepare(events,r.kind,v,id+':validation');
@@ -203,9 +263,14 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
   }
   if(['client','supplier','partner','campaign','account','expense-category','sale-category'].includes(kind)){
     const title=str(f,'title'),c=kind==='account'?currency(str(f,'currency',3)):undefined;
-    if(kind.endsWith('-category') && (title.length>80 || title.includes('/') || categoryNames(events,kind==='sale-category').some(name=>name.toLowerCase()===title.toLowerCase())))return fail('Choose a different category name, up to 80 characters without a slash.');
+    if(kind.endsWith('-category')&&f.defaultCategory!==undefined){
+      const key=str(f,'defaultCategory',80),defaults=kind==='sale-category'?saleCategories:categories;
+      if(title!==key||!defaults.includes(key)||events.some(e=>e.kind===kind&&(e.categoryKey??e.title)===key))return fail('This built-in category is already managed or is unavailable.');
+      return [stamp({kind,title:key,categoryKey:key})];
+    }
+    if(kind.endsWith('-category') && (title.length>80 || title.includes('/') || categoryOptions(events,kind==='sale-category',true).some(item=>item.value.toLowerCase()===title.toLowerCase()) || events.some(e=>e.kind===kind&&e.title.toLowerCase()===title.toLowerCase()) || (kind==='expense-category'&&title.toLowerCase()===paymentExpenseLabel(events).toLowerCase())))return fail('Choose a different category name, up to 80 characters without a slash.');
     if(events.some(e=>e.kind===kind&&e.title.toLowerCase()===title.toLowerCase()&&e.currency===c))return fail('This name already exists.');
-    return [stamp({kind,title,currency:c,detail:note('detail'),...(kind==='partner'?{partnerRole:note('partnerRole',50)}:{}),status:kind==='campaign'?campaigns[0]:undefined})];
+    return [stamp({kind,title,currency:c,detail:note('detail'),...(kind==='partner'?{partnerRole:note('partnerRole',50)}:{}),...(kind.endsWith('-category')?{parentCategory:categoryParent(kind,note('parentCategory',80),title)}:{}),status:kind==='campaign'?campaigns[0]:undefined})];
   }
   if(kind==='time-entry'){
     const minutes=Number(f.minutes);
@@ -263,13 +328,24 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     const inv=kind==='receipt'?ref('invoice','target'):null,party=inv?.party??ref('client','party').id;
     if(inv)after(inv);
     const a=account(),c=asCurrency(a),source=inv?asCurrency(inv):c,n=minor(str(f,'amount',22),source);
-    const received=source===c?n:minor(str(f,'received',22),c),fee=minor(note('fee')||'0',c,true);
-    if(fee>=received)return fail('The fee must be less than the gross receipt.');
+    const received=source===c?n:minor(str(f,'received',22),c),fee=minor(note('fee')||'0',c,true),
+      paymentTax=minor(note('paymentTax')||'0',c,true),additionalCharges=minor(note('additionalCharges')||'0',c,true);
     const quote=note('rate'),v=(num:bigint)=>value(num,c,base,date,quote),reference=str(f,'reference',260),target=inv?.id;
     const valued=inv?allocated(events,inv,n,'ar',date):v(n);
+    const gross=v(received),[cash,feePart,taxPart,chargesPart]=paymentParts(gross,fee,paymentTax,additionalCharges);
+    const deductions=fee+paymentTax+additionalCharges;
+    const combined=deductions?withCarrying(gross,deductions,gross.functionalMinor-cash!.functionalMinor):undefined;
     const lines=settleForeignReceivable({cash:cashCode(a.id),receivable:inv?'ar':'advances',fees:'fees',...fxAccounts},
-      {receivable:valued,cash:v(received-fee),fee:fee?v(fee):undefined},base,date);
-    return posted(stamp({kind,title:inv?'Invoice receipt':'Customer advance',party,target,account:a.id,currency:source,amount:String(n),fee:String(fee),method:note('method')?option(note('method'),['Card','Bank transfer','Cash','PayPal','Other']):undefined,reference,campaign:inv?.campaign}),lines);
+      {receivable:valued,cash:cash!,fee:combined},base,date);
+    if(combined){
+      const index=lines.findIndex(line=>line.account_id==='fees');
+      const costLines:PostingLine[]=[];
+      if(feePart)costLines.push(entry('fees','debit',feePart));
+      if(taxPart)costLines.push(entry('payment-tax','debit',taxPart));
+      if(chargesPart)costLines.push(entry('payment-extra-charges','debit',chargesPart));
+      lines.splice(index,1,...costLines);
+    }
+    return posted(stamp({kind,title:inv?'Invoice receipt':'Customer advance',party,target,account:a.id,currency:source,amount:String(n),fee:String(fee),paymentTax:String(paymentTax),additionalCharges:String(additionalCharges),method:note('method')?option(note('method'),['Card','Bank transfer','Cash','PayPal','Other']):undefined,reference,campaign:inv?.campaign}),lines);
   }
   if(kind==='apply-advance'){
     const inv=ref('invoice','target'),advance=ref('advance','destination');after(inv);after(advance);
@@ -316,11 +392,14 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     const party=optional('client','party'),campaign=optional('campaign','campaign'),reference=note('reference',260)||title,attachment=optional('document','attachment');
     const tags=[...new Set(note('tags',400).split(',').map(t=>t.trim()).filter(Boolean))];
     if(tags.length>12||tags.some(t=>t.length>50))return fail('Use up to twelve short tags.');
-    const parts:Event[]=[],splits:{category:string;amount:string}[]=[];let total=0n;
+    const parts:Event[]=[],splits:{category:string;amount:string}[]=[];let total=0n,net=0n;
     for(const [i,row] of raw.entries()){
       if(!obj(row))return fail('Check each deposit row.');
       const type=option(str(row,'type'),['receipt','advance','sale','contribution','transfer']),amount=str(row,'amount',22),n=minor(amount,c);
       const fields:Fields={date,account:dest.id,party,rate,amount,reference,title,campaign:f.campaign};
+      if(['receipt','advance','sale'].includes(type)){
+        fields.fee=str(row,'fee',22,false);fields.paymentTax=str(row,'paymentTax',22,false);fields.additionalCharges=str(row,'additionalCharges',22,false);
+      }
       let label:string;
       if(type==='receipt'){
         const invoice=find('invoice',str(row,'target',110));
@@ -337,12 +416,16 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
       }
       const [child]=prepare([...events,...parts],type,fields,id+':'+(i+1));
       parts.push({...child,parentDeposit:id});splits.push({category:label,amount:String(n)});total+=n;
+      net+=n-BigInt(child.fee??0)-BigInt(child.paymentTax??0)-BigInt(child.additionalCharges??0);
     }
     if(total>99999999999999n||minor(str(f,'amount',22),c)!==total)return fail('The rows must add up to the deposit total.');
-    return [stamp({kind,title,account:dest.id,party,campaign,currency:c,amount:String(total),notes:note('notes',1000),tags,reference,attachment,splits}),...parts];
+    return [stamp({kind,title,account:dest.id,party,campaign,currency:c,amount:String(net),notes:note('notes',1000),tags,reference,attachment,splits}),...parts];
   }
   if(kind==='bill'||kind==='expense'||kind==='sale'){
-    const sale=kind==='sale',a=kind==='bill'?null:account(),c=a?asCurrency(a):currency(str(f,'currency',3));
+    const sale=kind==='sale',a=kind==='bill'?null:account(),bankCurrency=a?asCurrency(a):undefined;
+    const c=sale&&note('currency',3)?currency(note('currency',3)):bankCurrency??currency(str(f,'currency',3));
+    const crossCurrency=sale&&bankCurrency!==c,accountRate=crossCurrency?str(f,'accountRate',45):'';
+    if(crossCurrency){try{parseRate(accountRate);}catch{return fail('Enter a positive exchange rate for the receiving account.');}}
     const party=optional(sale?'client':'supplier','party'),billTo=sale?undefined:optional('client','billTo');
     const raw=f.splits===undefined?[{category:f.category,amount:f.amount}]:f.splits;
     if(!Array.isArray(raw)||!raw.length||raw.length>20)return fail('Use between one and twenty amount rows.');
@@ -354,10 +437,17 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     });
     const total=splits.reduce((sum,row)=>sum+BigInt(row.amount),0n);
     if(total>99999999999999n || (f.amount!==undefined&&minor(str(f,'amount',22),c)!==total))return fail('The amounts must add up to the transaction total.');
-    const quote=note('rate'),gross=value(total,c,base,date,quote);
+    const quote=note('rate');
+    const saleValue=(n:bigint):ValuedAmount=>{
+      if(crossCurrency&&bankCurrency===base){
+        return {amountMinor:n,functionalMinor:convertMinor(n,c,base,accountRate),currency:c,rate:accountRate,rateDate:date,rateSource:'Manual: '+accountRate+' '+base+' per '+c};
+      }
+      return value(n,c,base,date,quote);
+    };
+    const gross=saleValue(total);
     let used=0n,carried=0n;
     const lines=splits.map(({category,amount})=>{
-      const n=BigInt(amount),v=value(n,c,base,date,quote);
+      const n=BigInt(amount),v=saleValue(n);
       used+=n;
       const cumulative=divideRoundHalfEven(gross.functionalMinor*used,total);
       const share=cumulative-carried;carried=cumulative;
@@ -367,13 +457,45 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
       }
       return entry((sale?'income/':'cost/')+category,sale?'credit':'debit',v);
     });
-    lines.push(entry(a?cashCode(a.id):'ap',sale?'debit':'credit',gross));
+    const fee=sale?minor(note('fee')||'0',c,true):0n,paymentTax=sale?minor(note('paymentTax')||'0',c,true):0n,
+      additionalCharges=sale?minor(note('additionalCharges')||'0',c,true):0n;
+    if(sale){
+      const [cash,...costParts]=paymentParts(gross,fee,paymentTax,additionalCharges);
+      let [feePart,taxPart,chargesPart]=costParts;
+      let bankCash=cash!;
+      if(crossCurrency){
+        const received=convertMinor(cash!.amountMinor,c,bankCurrency!,accountRate);
+        if(received<=0n||received>99999999999999n)return fail('The converted amount received must be positive and within the transaction limit.');
+        let carrying=cash!.functionalMinor;
+        if(bankCurrency===base){
+          // The account is in reporting currency, so its balance must equal the actual converted receipt.
+          carrying=received;
+          const totalCosts=gross.functionalMinor-received,deductions=fee+paymentTax+additionalCharges;
+          if(totalCosts<0n)return fail('Check the exchange rate and deducted amounts.');
+          let used=0n,allocated=0n;
+          [feePart,taxPart,chargesPart]=[fee,paymentTax,additionalCharges].map(n=>{
+            if(!n)return undefined;
+            used+=n;
+            const next=divideRoundHalfEven(totalCosts*used,deductions),part=withCarrying(gross,n,next-allocated);
+            allocated=next;return part;
+          });
+        }
+        bankCash={currency:bankCurrency!,amountMinor:received,functionalMinor:carrying,
+          rate:carrying?scaleRate(carrying,received):'0.000000000000000001',rateDate:date,
+          rateSource:'Converted at '+accountRate+' '+bankCurrency+' per '+c};
+      }
+      lines.push(entry(cashCode(a!.id),'debit',bankCash));
+      if(feePart)lines.push(entry('fees','debit',feePart));
+      if(taxPart)lines.push(entry('payment-tax','debit',taxPart));
+      if(chargesPart)lines.push(entry('payment-extra-charges','debit',chargesPart));
+    }else lines.push(entry(a?cashCode(a.id):'ap','credit',gross));
     const due=kind==='bill'?dateValue(str(f,'due',10)):undefined;
     if(due&&due<date)return fail('Choose a due date on or after the bill date.');
     const tags=[...new Set(note('tags',400).split(',').map(t=>t.trim()).filter(Boolean))];
     if(tags.length>12||tags.some(t=>t.length>50))return fail('Use up to twelve tags, each under 51 characters.');
     return posted(stamp({kind,title:note('title',200)||splits[0].category,party,account:a?.id,currency:c,amount:String(total),
       category:splits.length===1?splits[0].category:'Split',splits,due,campaign:optional('campaign','campaign'),reference:note('reference',260),
+      ...(sale?{fee:String(fee),paymentTax:String(paymentTax),additionalCharges:String(additionalCharges),...(crossCurrency?{accountRate}:{})}:{}),
       notes:note('notes',1000),tags,billTo,taxReview:!sale&&f.taxReview===true,attachment:optional('document','attachment')}),lines);
   }
   if(kind==='bill-payment'){
@@ -424,14 +546,14 @@ export function accountKind(code:string){
   if(code.startsWith('cash/')||code==='ar')return 'Asset';
   if(code==='ap'||code==='tax-payable'||code==='advances'||code.startsWith('partner-payable/'))return 'Liability';
   if(code.startsWith('income/')||code==='revenue'||code==='sales-credits'||code==='fx-gain')return 'Income';
-  if(code==='fees'||code==='fx-loss'||code.startsWith('cost/'))return 'Expense';
+  if(code==='fees'||code==='payment-tax'||code==='payment-extra-charges'||code==='fx-loss'||code.startsWith('cost/'))return 'Expense';
   return 'Equity';
 }
-const labels:Record<string,string>={'tax-payable':'Tax payable',ar:'Accounts receivable',ap:'Accounts payable',advances:'Customer advances',revenue:'Earned service revenue',fees:'Payment and bank fees','fx-gain':'Exchange gains','fx-loss':'Exchange losses','sales-credits':'Sales credits','opening-equity':'Opening equity'};
+const labels:Record<string,string>={'tax-payable':'Tax payable',ar:'Accounts receivable',ap:'Accounts payable',advances:'Customer advances',revenue:'Earned service revenue',fees:'Payment and bank fees','payment-tax':'Payment taxes','payment-extra-charges':'Additional payment charges','fx-gain':'Exchange gains','fx-loss':'Exchange losses','sales-credits':'Sales credits','opening-equity':'Opening equity'};
 export function accountName(events:Event[],code:string){
   if(labels[code])return labels[code];
   const [part,id]=code.split('/');
-  if(part==='cost'||part==='income')return id;
+  if(part==='cost'||part==='income')return categoryLabel(events,part==='income',id);
   const name=events.find(e=>e.id===id)?.title??id;
   return part==='cash'?name:`${part.replaceAll('-',' ')} · ${name}`;
 }

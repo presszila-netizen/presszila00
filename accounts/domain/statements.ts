@@ -2,6 +2,7 @@ import {accountKind,accountName,workspaceCurrency,type Event} from './books';
 import {add,cashResults,combine,decimal,signed,type Figures,type ReportResult,type Style} from './report-data';
 import {divideRoundHalfEven,formatMinor} from './accounting/money';
 import type {Columns,ReportOptions} from './report-catalog';
+import {isPaymentExpense,paymentExpenseLabel} from './payment-expenses';
 
 type Period={label:string;from:string;to:string};
 const monthLabel=new Intl.DateTimeFormat('en',{month:'short',year:'numeric',timeZone:'UTC'});
@@ -74,8 +75,12 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
     section('Equity');accounts(eq);row('Accumulated earnings',[...income,...expenses]);row('Total equity',[...eq,...income,...expenses],'subtotal');
     row('Total liabilities and equity',[...debts,...eq,...income,...expenses],'total');
   }else{
-    section('Sales');accounts(sales);row('Net sales',sales,'subtotal');section('Expenses');accounts(expenses.filter(k=>k!=='fx-loss'));row('Total operating expenses',expenses.filter(k=>k!=='fx-loss'),'subtotal');
-    row('Operating income',sales,'subtotal',expenses.filter(k=>k!=='fx-loss'));
+    const operatingExpenses=expenses.filter(k=>k!=='fx-loss'),paymentExpenses=operatingExpenses.filter(isPaymentExpense);
+    section('Sales');accounts(sales);row('Net sales',sales,'subtotal');
+    section('Expenses');accounts(operatingExpenses.filter(k=>!isPaymentExpense(k)));
+    if(paymentExpenses.length){const label=paymentExpenseLabel(all);section(label);accounts(paymentExpenses);row(label+' total',paymentExpenses,'subtotal');}
+    row('Total operating expenses',operatingExpenses,'subtotal');
+    row('Operating income',sales,'subtotal',operatingExpenses);
     if(keys.includes('fx-gain')||keys.includes('fx-loss')){section('Exchange differences');accounts(['fx-gain','fx-loss'].filter(k=>keys.includes(k)));}
     row('Net income',income,'total',expenses);
     if(cash){section('Reconciliation to accrual profit');row('Accrual net income',['accrual-profit']);row('Payment timing difference',income,'detail',[...expenses,'accrual-profit']);}

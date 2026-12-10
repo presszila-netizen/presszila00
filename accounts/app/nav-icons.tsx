@@ -1,3 +1,3 @@
-import {LayoutDashboard,Users,Megaphone,ShoppingBag,FileText,CreditCard,ReceiptText,Store,Landmark,ArrowLeftRight,Handshake,ChartColumnIncreasing,Files,Settings} from 'lucide-react';
-const icons={Dashboard:LayoutDashboard,Clients:Users,Campaigns:Megaphone,Sales:ShoppingBag,Invoices:FileText,Payments:CreditCard,Expenses:ReceiptText,Suppliers:Store,Accounts:Landmark,Reconciliation:ArrowLeftRight,Partners:Handshake,Reports:ChartColumnIncreasing,Documents:Files,Settings};
+import {LayoutDashboard,Users,Megaphone,ShoppingBag,FileText,CreditCard,ReceiptText,FolderTree,Store,Landmark,ArrowLeftRight,Handshake,ChartColumnIncreasing,Files,Settings} from 'lucide-react';
+const icons={Dashboard:LayoutDashboard,Clients:Users,Campaigns:Megaphone,Sales:ShoppingBag,Invoices:FileText,Payments:CreditCard,Expenses:ReceiptText,Categories:FolderTree,Suppliers:Store,Accounts:Landmark,Reconciliation:ArrowLeftRight,Partners:Handshake,Reports:ChartColumnIncreasing,Documents:Files,Settings};
 export function NavIcon({page}:{page:string}){const Icon=icons[page as keyof typeof icons];return Icon?<Icon aria-hidden size={18} strokeWidth={1.8}/>:null;}
