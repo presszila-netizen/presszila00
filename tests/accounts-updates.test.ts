@@ -79,6 +79,20 @@ test('sale deductions preserve gross income and show the net cash and costs',()=
   assert.throws(()=>b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',paymentTax:'500'}),/less than/);
 });
 
+test('dashboard lists tax and fees separately when there are many expense categories',()=>{
+  const b=books();
+  const categories=['Publication fees','Writers and editors','Design and freelancers','Campaign delivery','Software','Marketing','Hosting','Payroll'];
+  for(const [index,category] of categories.entries())
+    b.save('expense',{date,account:b.bank.id,amount:String(100-index*10),category});
+  b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',fee:'3',paymentTax:'2'});
+  const chart=dashboardCharts(b.events,'2026-12-10',12);
+  assert.equal(chart.groups.length,10);
+  assert.ok(chart.groups.some(group=>group.key==='payment-tax'&&group.amount===200n));
+  assert.ok(chart.groups.some(group=>group.key==='fees'&&group.amount===300n));
+  assert.ok(!chart.groups.some(group=>group.key==='other'));
+  assert.equal(chart.groups.reduce((sum,group)=>sum+group.amount,0n),chart.positiveTotal);
+});
+
 test('invoice payment settles gross without posting revenue twice',()=>{
   const b=books();
   const invoice=b.save('invoice',{date,due:'2026-08-20',party:b.client.id,title:'Work',currency:'USD',items:[{description:'Work',quantity:1,unit:'500'}],confirmed:true});

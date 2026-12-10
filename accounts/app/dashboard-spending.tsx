@@ -8,7 +8,7 @@ import {RecordNavigation} from './record-navigation';
 import {dashboardText} from './dashboard-language';
 import {today} from './forms';
 
-const colors=['#219879','#4877dd','#9a66cc','#e48632','#df5a80','#30a7c5','#7887a1'];
+const colors=['#219879','#4877dd','#9a66cc','#e48632','#df5a80','#30a7c5','#7887a1','#ae7d45','#6674c8','#be598c','#829a31','#4c9e9c'];
 const dates=new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
 const dateLabel=(date:string)=>dates.format(new Date(date+'T12:00:00Z'));
 const fmtPercent=(tenths:bigint)=>String(tenths/10n)+(tenths%10n?'.'+String(tenths%10n):'')+'%';
@@ -58,12 +58,12 @@ export function SpendingAndRevenue({events,asOf,urdu,report}:{events:Event[];asO
       <label className="insight-period"><span>{say('Period')}</span><select value={months} onChange={e=>{setMonths(Number(e.target.value));setCost('');}}>{[3,6,12].map(v=><option key={v} value={v}>{v} {say('months')}</option>)}</select></label></div>
       <div className="expense-composition"><div className="donut-frame">
         <svg viewBox="0 0 200 200" aria-hidden="true" focusable="false"><circle cx="100" cy="100" r="79" fill="none" stroke="#e8edf4" strokeWidth="26"/>
-          {wedges.map((g,i)=><path key={g.key} d={g.path} fill={colors[i]} stroke="white" strokeWidth={wedges.length>1?1.6:0} className={activeCost&&activeCost.key!==g.key?'muted-wedge':''} onClick={()=>flip(g.key)}><title>{say(g.label)+' · '+money(g.amount,base)}</title></path>)}
+          {wedges.map((g,i)=><path key={g.key} d={g.path} fill={colors[i%colors.length]} stroke="white" strokeWidth={wedges.length>1?1.6:0} className={activeCost&&activeCost.key!==g.key?'muted-wedge':''} onClick={()=>flip(g.key)}><title>{say(g.label)+' · '+money(g.amount,base)}</title></path>)}
         </svg><div className="donut-center"><small>{say('Total costs')}</small><b>{money(net,base)}</b></div>
       </div><div className="donut-legend">
         {!groups.length&&!reductions.length&&<p className="empty">{say('No expenses recorded for these dates.')}</p>}
         {wedges.map((g,i)=><button type="button" key={g.key} aria-expanded={activeCost?.key===g.key} onClick={()=>flip(g.key)}>
-          <i style={{background:colors[i]}} aria-hidden/><span>{say(g.label)}</span><span className="legend-money"><b>{money(g.amount,base)}</b><small>{g.percentage===0n?'<0.1%':fmtPercent(g.percentage)}</small></span></button>)}
+          <i style={{background:colors[i%colors.length]}} aria-hidden/><span>{say(g.label)}</span><span className="legend-money"><b>{money(g.amount,base)}</b><small>{g.percentage===0n?'<0.1%':fmtPercent(g.percentage)}</small></span></button>)}
         {reductions.length>0&&<><p>{say('The ring shows costs before these reductions.')}</p>{reductions.map(g=><button key={g.key} onClick={()=>flip(g.key)} aria-expanded={activeCost?.key===g.key}><i aria-hidden/><span>{say(g.label)}</span><b>{money(g.amount,base)}</b></button>)}</>}
       </div></div>
       {activeCost&&<ChartEntries key={activeCost.key+expenseRange.from+asOf} entries={activeCost.entries} label={say(activeCost.label)} base={base} urdu={urdu} close={()=>setCost('')}/>}

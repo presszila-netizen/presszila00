@@ -38,11 +38,7 @@ export function dashboardCharts(events:Event[],asOf:string,expenseMonths:number)
   const categories=[...expenses].map(([key,entries])=>({key,label:entries[0].account,entries,amount:total(entries)}))
     .sort((a,b)=>a.amount===b.amount?a.key.localeCompare(b.key):a.amount>b.amount?-1:1);
   const positive=categories.filter(c=>c.amount>0n);
-  const groups=positive.slice(0,7);
-  if(positive.length>7){
-    const rest=positive.slice(6),entries=rest.flatMap(c=>c.entries);
-    groups.splice(6,1,{key:'other',label:'Other costs',entries,amount:total(entries)});
-  }
+  const groups=positive;
   const reductions=categories.filter(c=>c.amount<0n);
   const positiveTotal=positive.reduce((sum,c)=>sum+c.amount,0n);
   const net=categories.reduce((sum,c)=>sum+c.amount,0n);
