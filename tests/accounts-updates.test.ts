@@ -6,7 +6,7 @@ import {changeStamp,editValues,projectRecords} from '../accounts/domain/record-c
 import {paymentDeductions} from '../accounts/domain/reports';
 import {buildReport} from '../accounts/domain/report-center';
 import {defaultOptions} from '../accounts/domain/report-catalog';
-import {paymentExpenseGroup,paymentExpenseParts} from '../accounts/domain/payment-expenses';
+import {paymentExpenseGroup,paymentExpenseLabel,paymentExpenseParts} from '../accounts/domain/payment-expenses';
 
 const date='2026-08-05';
 function books(){
@@ -113,6 +113,30 @@ test('correcting a payment updates the parent and avoids counting the reversal t
   assert.equal(group.amount,3500n);
   assert.equal(financials(b.events).expenses,3500n);
   assert.equal(group.entries.filter(row=>row.accountCode==='payment-tax').reduce((sum,row)=>sum+row.amount,0n),2000n);
+});
+
+test('renaming the payment parent preserves old entries and updates charts and reports',()=>{
+  const b=books();
+  const sale=b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',fee:'10',paymentTax:'25',additionalCharges:'5'});
+  const journal=JSON.stringify(sale.journal);
+  const before=financials(b.events);
+  assert.equal(paymentExpenseLabel(b.events),'Payment deductions');
+  b.save('payment-expense-name',{date,title:'Processing charges'});
+  const chart=dashboardCharts(b.events,'2026-12-10',12);
+  const group=chart.groups.find(item=>item.key===paymentExpenseGroup)!;
+  assert.equal(group.label,'Processing charges');
+  assert.equal(group.amount,4000n);
+  assert.equal(JSON.stringify(b.events.find(e=>e.id===sale.id)?.journal),journal);
+  assert.equal(financials(b.events).profit,before.profit);
+  const options=defaultOptions('2026-08-01','2026-08-31');
+  const summary=buildReport(b.events,'Expense summary',options);
+  assert.ok(summary.rows.some(row=>row.includes('Processing charges')));
+  const report=buildReport(b.events,'Profit and loss',options);
+  assert.ok(report.rows.some(row=>row.includes('Processing charges total')&&JSON.stringify(row).includes('40.00')));
+  assert.throws(()=>b.save('payment-expense-name',{date,title:'Software'}),/different expense category name/);
+  assert.throws(()=>b.save('payment-expense-name',{date,title:'Invalid / Name'}),/different expense category name/);
+  b.save('payment-expense-name',{date,title:'Payment deductions'});
+  assert.equal(paymentExpenseLabel(b.events),'Payment deductions');
 });
 
 test('invoice payment settles gross without posting revenue twice',()=>{

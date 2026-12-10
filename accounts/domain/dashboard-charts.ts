@@ -2,7 +2,7 @@ import {accountKind,accountName,type Event} from './books';
 import {divideRoundHalfEven} from './accounting/money';
 import {signed} from './report-data';
 import {isAudit} from './record-changes';
-import {isPaymentExpense,paymentExpenseGroup} from './payment-expenses';
+import {isPaymentExpense,paymentExpenseGroup,paymentExpenseLabel} from './payment-expenses';
 
 export type ChartEntry={id:string;date:string;name:string;account:string;accountCode?:string;amount:bigint};
 type DateRange={from:string;to:string};
@@ -37,7 +37,7 @@ export function dashboardCharts(events:Event[],asOf:string,expenseMonths:number)
     }
     if(earned!==0n)sales.push({id:e.id,date:e.date,name:e.number??e.title,account:'',amount:earned});
   }
-  const categories=[...expenses].map(([key,entries])=>({key,label:key===paymentExpenseGroup?paymentExpenseGroup:entries[0].account,entries,amount:total(entries)}))
+  const categories=[...expenses].map(([key,entries])=>({key,label:key===paymentExpenseGroup?paymentExpenseLabel(events):entries[0].account,entries,amount:total(entries)}))
     .sort((a,b)=>a.amount===b.amount?a.key.localeCompare(b.key):a.amount>b.amount?-1:1);
   const positive=categories.filter(c=>c.amount>0n);
   const groups=positive;

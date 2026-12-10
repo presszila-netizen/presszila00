@@ -4,6 +4,7 @@ import {accents,invoiceAmounts} from './invoice-math';
 import { CURRENCY_SCALE,convertMinorInverse,divideRoundHalfEven,formatMinor,parseMinor,parseRate,type Currency } from './accounting/money';
 import { entry,issuedInvoice,settleForeignReceivable,transferBetweenAccounts,type ValuedAmount } from './accounting/builders';
 import { validateJournal, type PostingLine } from './accounting/posting';
+import {paymentExpenseLabel} from './payment-expenses';
 
 export const currencies=Object.keys(CURRENCY_SCALE) as Currency[];
 export const campaigns=['Inquiry','Quoted','Booked','Content pending','Drafting','Client review','Submitted','Published','Completed','On hold','Cancelled','Refunded'];
@@ -170,6 +171,13 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
   }
   if(!events.length)return fail('Create your test books first.');
   if(events.some(e=>e.id===id||(e.kind==='record-delete'&&e.target===id)))return fail('This record identifier is already in use.');
+  if(kind==='payment-expense-name'){
+    const title=str(f,'title',80);
+    if(title.includes('/')||categoryOptions(events,false,true).some(category=>category.value.toLowerCase()===title.toLowerCase())||
+      events.some(e=>e.kind==='expense-category'&&e.title.toLowerCase()===title.toLowerCase()))
+      return fail('Choose a different expense category name without a slash.');
+    return [stamp({kind,title})];
+  }
   if(kind==='company-logo'){
     if(typeof f.expectedLogo!=='string'||f.expectedLogo!==companyLogo(events))throw new BookError('The company logo changed. Refresh and review it before saving.',409);
     if(typeof f.logo!=='string')return fail('Choose a logo or confirm removal.');
@@ -207,7 +215,8 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
           const others=events.filter(e=>e.id!==r.id);
           const names=categoryOptions(others,r.kind==='sale-category',true);
           if(title.includes('/')||title.length>80||names.some(n=>n.value!==(r.categoryKey??r.title)&&n.value.toLowerCase()===title.toLowerCase())||
-             others.some(e=>e.kind===r.kind&&e.title.toLowerCase()===title.toLowerCase()))return fail('Choose a different category name, up to 80 characters without a slash.');
+             others.some(e=>e.kind===r.kind&&e.title.toLowerCase()===title.toLowerCase())||
+             (r.kind==='expense-category'&&title.toLowerCase()===paymentExpenseLabel(events).toLowerCase()))return fail('Choose a different category name, up to 80 characters without a slash.');
         }
         if(events.some(e=>e.id!==r.id&&e.kind===r.kind&&e.title.toLowerCase()===title.toLowerCase()&&e.currency===curr))return fail('That name is already in use.');
         changes={title,detail,...(r.kind==='partner'&&v.partnerRole!==undefined?{partnerRole:str(v,'partnerRole',50,false)}:{}),...(curr?{currency:curr}:{}),
@@ -259,7 +268,7 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
       if(title!==key||!defaults.includes(key)||events.some(e=>e.kind===kind&&(e.categoryKey??e.title)===key))return fail('This built-in category is already managed or is unavailable.');
       return [stamp({kind,title:key,categoryKey:key})];
     }
-    if(kind.endsWith('-category') && (title.length>80 || title.includes('/') || categoryOptions(events,kind==='sale-category',true).some(item=>item.value.toLowerCase()===title.toLowerCase()) || events.some(e=>e.kind===kind&&e.title.toLowerCase()===title.toLowerCase())))return fail('Choose a different category name, up to 80 characters without a slash.');
+    if(kind.endsWith('-category') && (title.length>80 || title.includes('/') || categoryOptions(events,kind==='sale-category',true).some(item=>item.value.toLowerCase()===title.toLowerCase()) || events.some(e=>e.kind===kind&&e.title.toLowerCase()===title.toLowerCase()) || (kind==='expense-category'&&title.toLowerCase()===paymentExpenseLabel(events).toLowerCase())))return fail('Choose a different category name, up to 80 characters without a slash.');
     if(events.some(e=>e.kind===kind&&e.title.toLowerCase()===title.toLowerCase()&&e.currency===c))return fail('This name already exists.');
     return [stamp({kind,title,currency:c,detail:note('detail'),...(kind==='partner'?{partnerRole:note('partnerRole',50)}:{}),...(kind.endsWith('-category')?{parentCategory:categoryParent(kind,note('parentCategory',80),title)}:{}),status:kind==='campaign'?campaigns[0]:undefined})];
   }

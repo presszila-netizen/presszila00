@@ -22,7 +22,7 @@ import {TransactionEntry} from './transaction-entry';
 import {BookSearch} from './book-search';
 import {TransactionRegister} from './transaction-register';
 import {Dashboard} from './dashboard';
-import {paymentExpenseGroup,paymentExpenseParts} from '../domain/payment-expenses';
+import {paymentExpenseLabel,paymentExpenseParts} from '../domain/payment-expenses';
 import {Records,RecordDetail,DataTable} from './records';
 const pages=['Dashboard','Clients','Campaigns','Sales','Invoices','Payments','Expenses','Categories','Suppliers','Accounts','Reconciliation','Partners','Reports','Documents','Settings'];
 const groups:Record<string,{actions:string[];kinds:string[];description:string}>={
@@ -121,7 +121,7 @@ export function Workspace({member,loginUpdated,signOut,onSessionLost,openingLogo
       {form==='manage-record'?(selected?(viewer?<><RecordDetail record={selected} events={events} showManage={false}/><button className="secondary" onClick={()=>setForm('')}>Back to list</button></>:<ManageRecord key={selected.id} record={selected} events={events} busy={busy} save={save} close={()=>setForm('')} launch={launch}/>):<p>This record has been removed. <button className="secondary" onClick={()=>setForm('')}>Back to list</button></p>):form==='custom-invoice'?<InvoiceEditor key={initialTarget} events={events} draft={events.find(e=>e.id===initialTarget&&e.kind==='draft')} busy={busy} save={save} close={()=>setForm('')} show={id=>{setPage('Invoices');launch('show-invoice',id);}}/>:
        form==='show-invoice'?<><InvoiceDetails events={events} doc={events.find(e=>e.id===initialTarget)!} action={launch} expanded/><button className="secondary" onClick={()=>navigate('Invoices')}>Back to invoices</button></>:
        form==='sale'||form==='expense'||form==='bill'||form==='deposit'?<TransactionEntry key={form} kind={form} events={events} busy={busy} save={save} cancel={()=>{setForm('');setError('');}}/>:
-       <EntryForm key={form} initialTarget={initialTarget} kind={form==='invoice-payment'?'receipt':form} events={events} busy={busy} onSave={save} onCancel={()=>{setForm('');setError('');}}/>}</section>:<>
+       <EntryForm key={form} initialTarget={initialTarget} initial={form==='payment-expense-name'?{title:paymentExpenseLabel(events)}:undefined} kind={form==='invoice-payment'?'receipt':form} events={events} busy={busy} onSave={save} onCancel={()=>{setForm('');setError('');}}/>}</section>:<>
     {page==='Dashboard'&&<div lang={urdu?'ur-Latn':'en'}><Dashboard readOnly={viewer} urdu={urdu} events={events} action={launch} report={goReport}/><BookSearch readOnly={viewer} urdu={urdu} events={events} save={save} busy={busy}/></div>}
     {page==='Categories'&&<>{([true,false] as const).map(sale=>{
       const kind=sale?'sale-category':'expense-category';
@@ -130,7 +130,7 @@ export function Workspace({member,loginUpdated,signOut,onSessionLost,openingLogo
       const builtIn=categoryOptions([],sale).filter(c=>!customized.has(c.value));
       return <section className="panel" key={kind}><div className="panel-head"><div><h2>{sale?'Income categories':'Expense categories'}</h2><p>Categories can be grouped under a parent category.</p></div>{!viewer&&<button className="secondary" onClick={()=>launch(kind)}>{actions[kind]}</button>}</div>
         <Records events={events} rows={custom} onAction={launch} empty="No custom categories yet."/>
-        {!sale&&<details className="numbers"><summary>{paymentExpenseGroup}</summary><ul>{paymentExpenseParts.map(part=><li key={part.code}>{part.label}</li>)}</ul><small>Amounts are added from sales and payments.</small></details>}
+        {!sale&&<details className="numbers"><summary>{paymentExpenseLabel(events)}</summary><ul>{paymentExpenseParts.map(part=><li key={part.code}>{part.label}</li>)}</ul><small>Amounts are added from sales and payments.</small>{!viewer&&<div><button type="button" className="secondary" onClick={()=>launch('payment-expense-name')}>Rename category</button></div>}</details>}
         {builtIn.length>0&&<details className="numbers"><summary>Built-in categories</summary><div className="record-list">{builtIn.map(c=><div className="category-default" key={c.value}><span>{c.label}</span>{!viewer&&<button type="button" className="secondary" aria-label={'Manage '+c.label} disabled={busy} onClick={async()=>{const id=await save(kind,{date:today(),title:c.value,defaultCategory:c.value},undefined,true);if(id)launch('manage-record',id);}}>Manage</button>}</div>)}</div></details>}
       </section>;
     })}</>}

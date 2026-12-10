@@ -13,6 +13,7 @@ export const actions:Record<string,string>={
   account:'Add account',opening:'Record opening balance',transfer:'Transfer funds',contribution:'Money a partner put in',drawings:'Money a partner took out',
   'partner-expense':'Record partner-paid expense',reimbursement:'Reimburse partner',statement:'Add statement line',match:'Match statement line','period-lock':'Set period lock',
   'sale-category':'Add income category','expense-category':'Add expense category',
+  'payment-expense-name':'Rename payment category',
 };
 export const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Karachi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 type Choice={value:string;label:string};
@@ -36,6 +37,7 @@ function fieldList(kind:string,events:Event[],v:Record<string,string|boolean>,co
     {key:'samples',label:'Include a fictional client, supplier and unpaid invoice of 300 in my chosen currency',kind:'check',optional:true}];
   if(['client','supplier','partner','campaign','account'].includes(kind))return [text('title',kind==='account'?'Account name':'Name'),...(kind==='account'?[currencyPicker()]:[]),...(kind==='partner'?[text('partnerRole','Role title (optional)',true)]:[]),{...text('detail','Notes or contact details',true),kind:'long'},d];
   if(kind==='sale-category'||kind==='expense-category')return [text('title','Category name'),pick('parentCategory','Parent category',categoryOptions(events,kind==='sale-category'),true),d];
+  if(kind==='payment-expense-name')return [text('title','Category name')];
   if(kind==='time-entry')return [d,text('title','Work done'),amt('minutes','Minutes worked'),pick('party','Client',list('client'),true,'client'),cmp()];
   if(kind==='campaign-status')return [pick('target','Campaign',list('campaign'),false,'campaign'),pick('status','Delivery stage',choices(campaigns)),text('reference','Delivery link or reference',true),d];
   if(kind==='draft'||kind==='invoice')return [party('client'),text('title','Invoice title'),currencyPicker(),...rate(v.currency),d,asDate('due','Due date'),cmp(),
@@ -92,6 +94,7 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
   if(invoice){try{for(const line of lines){const q=Number(line.quantity);if(!Number.isInteger(q)||q<1||q>999)throw Error();const unit=parseMinor(line.unit||'0',base);if(unit<0n)throw Error();invoiceTotal+=BigInt(q)*unit;}}catch{invoiceTotal=null;}}
   function submit(e:FormEvent){e.preventDefault();if(busy)return;const values:Fields={};
     for(const f of fields)values[f.key]=v[f.key]??(f.kind==='check'?false:'');
+    if(kind==='payment-expense-name')values.date=now;
     if(invoice)values.items=lines;void onSave(kind,values);}
   return <form id={formId} onSubmit={submit} className="entry-form">
     <div className="fields">{fields.map(f=>f.entity?<RecordPicker key={f.key} label={f.label} choices={f.choices??[]} entity={f.entity} value={String(v[f.key]??'')} required={!f.optional} busy={busy} date={String(v.date)} base={base} save={onSave} onChange={val=>change(f.key,val)}/>:<label key={f.key} className={f.kind==='long'||f.kind==='check'?'wide':''}>

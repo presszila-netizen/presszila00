@@ -2,7 +2,7 @@ import {accountKind,accountName,workspaceCurrency,type Event} from './books';
 import {add,cashResults,combine,decimal,signed,type Figures,type ReportResult,type Style} from './report-data';
 import {divideRoundHalfEven,formatMinor} from './accounting/money';
 import type {Columns,ReportOptions} from './report-catalog';
-import {isPaymentExpense,paymentExpenseGroup} from './payment-expenses';
+import {isPaymentExpense,paymentExpenseLabel} from './payment-expenses';
 
 type Period={label:string;from:string;to:string};
 const monthLabel=new Intl.DateTimeFormat('en',{month:'short',year:'numeric',timeZone:'UTC'});
@@ -78,7 +78,7 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
     const operatingExpenses=expenses.filter(k=>k!=='fx-loss'),paymentExpenses=operatingExpenses.filter(isPaymentExpense);
     section('Sales');accounts(sales);row('Net sales',sales,'subtotal');
     section('Expenses');accounts(operatingExpenses.filter(k=>!isPaymentExpense(k)));
-    if(paymentExpenses.length){section(paymentExpenseGroup);accounts(paymentExpenses);row(paymentExpenseGroup+' total',paymentExpenses,'subtotal');}
+    if(paymentExpenses.length){const label=paymentExpenseLabel(all);section(label);accounts(paymentExpenses);row(label+' total',paymentExpenses,'subtotal');}
     row('Total operating expenses',operatingExpenses,'subtotal');
     row('Operating income',sales,'subtotal',operatingExpenses);
     if(keys.includes('fx-gain')||keys.includes('fx-loss')){section('Exchange differences');accounts(['fx-gain','fx-loss'].filter(k=>keys.includes(k)));}
