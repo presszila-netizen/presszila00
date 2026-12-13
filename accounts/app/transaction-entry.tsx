@@ -3,6 +3,7 @@ import {useRef,useState,type FormEvent} from 'react';
 import {categoryOptions,currencies,workspaceCurrency,asCurrency,openAmount,money,type Fields,type Event} from '../domain/books';
 import {convertMinor,parseMinor,formatMinor,type Currency} from '../domain/accounting/money';
 import {RecordPicker,type InlineSave} from './record-picker';
+import {paymentExpenseCode} from '../domain/payment-expenses';
 
 type Row={key:number;amount:string;category:string;type?:string;target?:string;party?:string;source?:string;sourceRate?:string;originalAmount?:string;fee?:string;paymentTax?:string;additionalCharges?:string};
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Karachi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -89,6 +90,7 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
         {r.type==='transfer'&&other.currency!==base&&<label>{other.currency} for 1 {base}<input required inputMode="decimal" value={r.sourceRate??''} onChange={e=>update(r.key,{sourceRate:e.target.value})}/></label>}</>;})()}
       {rows.length>1&&<button type="button" className="linkbutton" aria-label={'Remove row '+(i+1)} onClick={()=>setRows(prev=>prev.filter(x=>x.key!==r.key))}>Remove</button>}</div>)}
     <button type="button" className="subbutton" disabled={rows.length>=20} onClick={()=>{setRows(old=>[...old,{key:next,amount:'',category:''}]);setNext(n=>n+1);}}>+ Add split</button></fieldset>
+    {!sale&&!deposit&&rows.some(row=>paymentExpenseCode(row.category))&&<p>Only enter a fee or tax here if it was not already recorded as a deduction from a payment.</p>}
     {sale&&<fieldset className="split-box"><legend>Deductions from the payment</legend><div className="fields">
       <label>Fee deducted ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={fee} onChange={e=>setFee(e.target.value)}/></label>
       <label>Tax deducted ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={paymentTax} onChange={e=>setPaymentTax(e.target.value)}/></label>

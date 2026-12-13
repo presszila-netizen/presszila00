@@ -3,13 +3,14 @@ import {useCompanyBooks} from './company-books';
 import {isAudit} from '../domain/record-changes';
 import {useState,type FormEvent} from 'react';
 import {RecordPicker,type InlineSave} from './record-picker';
-import {parseMinor,formatMinor} from '../domain/accounting/money';
-import {activeDraft,asCurrency,campaigns,categoryOptions,currencies,money,openAmount,workspaceCurrency,type Event,type Fields} from '../domain/books';
+import {convertMinor,parseMinor,formatMinor} from '../domain/accounting/money';
+import {activeDraft,asCurrency,campaigns,categoryOptions,currencies,money,openAmount,refundableSaleAmount,workspaceCurrency,type Event,type Fields} from '../domain/books';
+import {paymentExpenseCode} from '../domain/payment-expenses';
 
 export const actions:Record<string,string>={
   'time-entry':'Log time','custom-invoice':'Custom invoice','show-invoice':'Invoice details','invoice-payment':'Add payment',deposit:'Add deposit',sale:'Add sale', 'charge-client':'Invoice a client for a cost',setup:'Create test books',client:'Add client',supplier:'Add supplier',partner:'Add partner',campaign:'Create campaign','campaign-status':'Update campaign',
   invoice:'Issue invoice',draft:'Save invoice draft','issue-draft':'Issue saved draft',receipt:'Payment for an invoice',advance:'Money received in advance','apply-advance':'Use an advance on an invoice',
-  credit:'Issue credit note',refund:'Refund advance',bill:'Add unpaid bill',expense:'Add expense','bill-payment':'Pay supplier bill',
+  credit:'Issue credit note',refund:'Refund advance','sale-refund':'Record sale refund',bill:'Add unpaid bill',expense:'Add expense','bill-payment':'Pay supplier bill',
   account:'Add account',opening:'Record opening balance',transfer:'Transfer funds',contribution:'Money a partner put in',drawings:'Money a partner took out',
   'partner-expense':'Record partner-paid expense',reimbursement:'Reimburse partner',statement:'Add statement line',match:'Match statement line','period-lock':'Set period lock',
   'sale-category':'Add income category','expense-category':'Add expense category',
@@ -36,7 +37,7 @@ function fieldList(kind:string,events:Event[],v:Record<string,string|boolean>,co
     {key:'legal',label:company?'Legal or billing details for invoices':'Legal or billing details for test invoices',kind:'long',optional:true},{key:'instructions',label:company?'Payment instructions':'Test payment instructions',kind:'long',optional:true},
     {key:'samples',label:'Include a fictional client, supplier and unpaid invoice of 300 in my chosen currency',kind:'check',optional:true}];
   if(['client','supplier','partner','campaign','account'].includes(kind))return [text('title',kind==='account'?'Account name':'Name'),...(kind==='account'?[currencyPicker()]:[]),...(kind==='partner'?[text('partnerRole','Role title (optional)',true)]:[]),{...text('detail','Notes or contact details',true),kind:'long'},d];
-  if(kind==='sale-category'||kind==='expense-category')return [text('title','Category name'),pick('parentCategory','Parent category',categoryOptions(events,kind==='sale-category'),true),d];
+  if(kind==='sale-category'||kind==='expense-category')return [text('title','Category name'),pick('parentCategory','Parent category',categoryOptions(events,kind==='sale-category').filter(c=>!paymentExpenseCode(c.value)),true),d];
   if(kind==='payment-expense-name')return [text('title','Category name')];
   if(kind==='time-entry')return [d,text('title','Work done'),amt('minutes','Minutes worked'),pick('party','Client',list('client'),true,'client'),cmp()];
   if(kind==='campaign-status')return [pick('target','Campaign',list('campaign'),false,'campaign'),pick('status','Delivery stage',choices(campaigns)),text('reference','Delivery link or reference',true),d];
@@ -49,6 +50,14 @@ function fieldList(kind:string,events:Event[],v:Record<string,string|boolean>,co
     amt('paymentTax','Tax deducted ('+(a?.currency??c)+')',true),amt('additionalCharges','Other charges deducted ('+(a?.currency??c)+')',true),
     ...rate(a?.currency),evidence(),d];
   if(kind==='apply-advance')return [pick('destination','Available advance',open('advance')),pick('target','Open invoice',open('invoice')),amt('amount','Amount to use'),d];
+  if(kind==='sale-refund'){
+    const sale=inv?.kind==='sale'?inv:undefined,source=sale?asCurrency(sale):undefined,bank=a?asCurrency(a):undefined,cross=!!source&&!!bank&&source!==bank;
+    const available=rows('sale').filter(s=>refundableSaleAmount(events,s)>0n||s.id===v.target);
+    return [pick('target','Sale to refund',available.map(s=>({value:s.id,label:[s.date,s.title,events.find(e=>e.id===s.party)?.title,money(refundableSaleAmount(events,s),asCurrency(s))+' available'].filter(Boolean).join(' · ')}))),
+      pick('account','Refund paid from',list('account'),false,'account'),amt('amount','Refund amount'+(source?' ('+source+')':'')),
+      ...(cross?[{...amt('accountRate',bank+' for 1 '+source),hint:'Use the exchange rate applied to this refund.'}]:[]),
+      ...(bank&&bank!==c&&!(cross&&source===c)?rate(bank):[]),text('reference','Refund reference or note',true),d];
+  }
   if(kind==='credit'||kind==='refund')return [pick('target',kind==='credit'?'Open invoice':'Unused advance',open(kind==='credit'?'invoice':'advance')),
     ...(kind==='refund'?[acc(),...rate(a?.currency)]:[]),amt('amount','Amount'),text('reference','Reason and reference'),d];
   if(kind==='charge-client'){
@@ -72,10 +81,14 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
   const company=useCompanyBooks();
   const base=workspaceCurrency(events),now=today();
   const target=events.find(e=>e.id===initialTarget);
-  const [v,setV]=useState<Record<string,string|boolean>>({date:now,due:now,target:initialTarget,currency:kind==='setup'&&company?'':base,title:kind==='setup'?(company?'PRESSZILA':'PRESSZILA Test Books'):'',samples:!company,fee:'0.00',amount:kind==='receipt'&&target?formatMinor(openAmount(events,target),asCurrency(target)):'',...Object.fromEntries(Object.entries(initial).filter(([,v])=>typeof v==='string'||typeof v==='boolean'))});
+  const [v,setV]=useState<Record<string,string|boolean>>({date:now,due:now,target:initialTarget,account:kind==='sale-refund'?target?.account??'':'',currency:kind==='setup'&&company?'':base,title:kind==='setup'?(company?'PRESSZILA':'PRESSZILA Test Books'):'',samples:!company,fee:'0.00',amount:kind==='receipt'&&target?formatMinor(openAmount(events,target),asCurrency(target)):'',...Object.fromEntries(Object.entries(initial).filter(([,v])=>typeof v==='string'||typeof v==='boolean'))});
   const [lines,setLines]=useState([{description:'',quantity:'1',unit:''}]);
   const fields=fieldList(kind,events,v,company).filter(f=>!company||f.key!=='samples');
-  const change=(k:string,val:string|boolean)=>setV(old=>({...old,[k]:val}));
+  const change=(k:string,val:string|boolean)=>setV(old=>{
+    if(kind==='sale-refund'&&k==='target'&&val!==old.target){const sale=events.find(e=>e.kind==='sale'&&e.id===val);return {...old,target:val,account:sale?.account??'',amount:'',accountRate:'',rate:''};}
+    if(kind==='sale-refund'&&k==='account'&&val!==old.account)return {...old,account:val,accountRate:'',rate:''};
+    return {...old,[k]:val};
+  });
   const invoice=kind==='invoice'||kind==='draft';
   const payment=kind==='receipt'||kind==='advance';
   const receiving=events.find(e=>e.kind==='account'&&e.id===v.account);
@@ -90,6 +103,11 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
       if(gross>0n&&charges.every(n=>n>=0n)&&charges.reduce((sum,n)=>sum+n,0n)<gross)netReceived=gross-charges.reduce((sum,n)=>sum+n,0n);
     }catch{/* The server validates incomplete amounts on submission. */}
   }
+  const refundSale=kind==='sale-refund'?events.find(e=>e.kind==='sale'&&e.id===v.target):undefined;
+  let refundPaid:bigint|null=null;
+  if(refundSale&&receiving&&typeof v.amount==='string'){
+    try{const n=parseMinor(v.amount,asCurrency(refundSale));const converted=asCurrency(refundSale)===paymentCurrency?n:convertMinor(n,asCurrency(refundSale),paymentCurrency,String(v.accountRate??''));if(n>0n&&converted>0n)refundPaid=converted;}catch{/* Wait for valid refund amounts and exchange rate. */}
+  }
   let invoiceTotal:bigint|null=0n;
   if(invoice){try{for(const line of lines){const q=Number(line.quantity);if(!Number.isInteger(q)||q<1||q>999)throw Error();const unit=parseMinor(line.unit||'0',base);if(unit<0n)throw Error();invoiceTotal+=BigInt(q)*unit;}}catch{invoiceTotal=null;}}
   function submit(e:FormEvent){e.preventDefault();if(busy)return;const values:Fields={};
@@ -97,6 +115,8 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
     if(kind==='payment-expense-name')values.date=now;
     if(invoice)values.items=lines;void onSave(kind,values);}
   return <form id={formId} onSubmit={submit} className="entry-form">
+    {kind==='sale-refund'&&<p>Record money already returned to a client. The original payment fee, tax and other deductions stay recorded as expenses.</p>}
+    {refundSale&&<p>Available to refund: <strong>{money(refundableSaleAmount(events,refundSale),asCurrency(refundSale))}</strong></p>}
     <div className="fields">{fields.map(f=>f.entity?<RecordPicker key={f.key} label={f.label} choices={f.choices??[]} entity={f.entity} value={String(v[f.key]??'')} required={!f.optional} busy={busy} date={String(v.date)} base={base} save={onSave} onChange={val=>change(f.key,val)}/>:<label key={f.key} className={f.kind==='long'||f.kind==='check'?'wide':''}>
       {f.kind==='check'?<span className="checkbox"><input type="checkbox" required={!f.optional} checked={!!v[f.key]} onChange={e=>change(f.key,e.target.checked)}/>{f.label}</span>:
         <><span>{f.label}{f.optional?' (optional)':''}</span>{f.kind==='select'?<select required={!f.optional} value={String(v[f.key]??'')} onChange={e=>change(f.key,e.target.value)}>
@@ -115,6 +135,7 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
       <button type="button" className="subbutton" disabled={lines.length>=20} onClick={()=>setLines(old=>[...old,{description:'',quantity:'1',unit:''}])}>Add line item</button></fieldset>}
     {invoice&&<div className="tx-total"><span>Invoice total</span><strong aria-live="polite">{invoiceTotal===null?'Check amounts':money(invoiceTotal,String(v.currency) as typeof base)}</strong></div>}
     {payment&&<div className="tx-total"><span>Net received after deductions</span><strong aria-live="polite">{netReceived===null?'Enter valid amounts':money(netReceived,paymentCurrency)}</strong></div>}
+    {kind==='sale-refund'&&<div className="tx-total"><span>Refund paid from account</span><strong aria-live="polite">{refundPaid===null?'Enter refund details':money(refundPaid,paymentCurrency)}</strong></div>}
     <div className="form-actions"><button className="primary" disabled={busy}>{busy?'Saving…':submitLabel??actions[kind]}</button>{onCancel&&<button className="secondary" type="button" onClick={onCancel} disabled={busy}>Cancel</button>}</div>
   </form>;
 }

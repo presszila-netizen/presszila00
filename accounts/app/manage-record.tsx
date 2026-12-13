@@ -1,10 +1,11 @@
 'use client';
 import {useState} from 'react';
-import {activeDraft,asCurrency,balance,cashCode,categoryOptions,currencies,money,openAmount,type Event} from '../domain/books';
+import {activeDraft,asCurrency,balance,cashCode,categoryOptions,currencies,money,openAmount,refundableSaleAmount,type Event} from '../domain/books';
 import {canManage,changeStamp,directoryKinds,editableRows,editValues,isAudit,references} from '../domain/record-changes';
 import {EntryForm,today} from './forms';
 import {TransactionEntry} from './transaction-entry';
 import {RecordDetail,Records,kindName} from './records';
+import {paymentExpenseCode} from '../domain/payment-expenses';
 import type {InlineSave} from './record-picker';
 
 type Props={record:Event;events:Event[];busy:boolean;save:InlineSave;close:()=>void;launch:(kind:string,id:string)=>void};
@@ -39,6 +40,7 @@ export function ManageRecord({record,events,busy,save,close,launch}:Props){
             {r.kind==='invoice'&&openAmount(events,r)>0n&&<button className="secondary" onClick={()=>launch('credit',r.id)}>Reduce invoice amount</button>}
             {posted&&!linked.length&&btn(r.kind==='invoice'?'Void invoice':'Undo entry','undo','danger-button')}
           </>}
+          {r.kind==='sale'&&refundableSaleAmount(events,r)>0n&&<button className="secondary" onClick={()=>launch('sale-refund',r.id)}>Record sale refund</button>}
           {directory&&used&&btn('Archive','archive')}
           {canDelete&&(!draft||activeDraft(events,r))&&btn(removeLabel,'delete','danger-button')}
           {r.kind==='period-lock'&&<button className="secondary" onClick={()=>launch('period-lock','')}>Change closing date</button>}
@@ -53,7 +55,7 @@ export function ManageRecord({record,events,busy,save,close,launch}:Props){
         <div className="fields"><label>{r.kind==='account'?'Account name':'Name'}<input required maxLength={r.kind==='document'?160:200} value={name} onChange={e=>setName(e.target.value)}/></label>
         {r.kind==='account'&&<label>Currency<select disabled={used} value={currency} onChange={e=>setCurrency(e.target.value as typeof currency)}>{currencies.map(c=><option key={c}>{c}</option>)}</select>{used&&<small>Existing payments use this currency.</small>}</label>}
         {r.kind==='partner'&&<label>Role title (optional)<input maxLength={50} value={partnerRole} onChange={e=>setPartnerRole(e.target.value)}/></label>}
-        {r.kind.endsWith('-category')&&<label>Parent category (optional)<select value={parentCategory} onChange={e=>setParentCategory(e.target.value)}><option value="">No parent</option>{categoryOptions(events,r.kind==='sale-category',true).filter(c=>c.value!==(r.categoryKey??r.title)&&(c.value===r.parentCategory||activeParents.has(c.value))).map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label>}
+        {r.kind.endsWith('-category')&&<label>Parent category (optional)<select value={parentCategory} onChange={e=>setParentCategory(e.target.value)}><option value="">No parent</option>{categoryOptions(events,r.kind==='sale-category',true).filter(c=>!paymentExpenseCode(c.value)&&c.value!==(r.categoryKey??r.title)&&(c.value===r.parentCategory||activeParents.has(c.value))).map(c=><option key={c.value} value={c.value}>{c.label}</option>)}</select></label>}
         <label className="wide">Notes or contact details<textarea maxLength={400} value={detail} onChange={e=>setDetail(e.target.value)}/></label>{reasonField}</div>
         <div className="form-actions"><button className="primary" disabled={busy}>Save changes</button><button type="button" className="secondary" onClick={stop} disabled={busy}>Cancel</button></div></form>
       :<>{posted&&<p>Saving reverses the original amounts and records the corrected entry. You can see both in the activity log.</p>}{reasonField}

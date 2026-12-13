@@ -4,7 +4,7 @@ import {accents,invoiceAmounts} from './invoice-math';
 import { CURRENCY_SCALE,convertMinor,convertMinorInverse,divideRoundHalfEven,formatMinor,parseMinor,parseRate,type Currency } from './accounting/money';
 import { entry,issuedInvoice,settleForeignReceivable,transferBetweenAccounts,type ValuedAmount } from './accounting/builders';
 import { validateJournal, type PostingLine } from './accounting/posting';
-import {paymentExpenseLabel} from './payment-expenses';
+import {paymentExpenseCategory,paymentExpenseCode,paymentExpenseLabel,paymentExpenseParts} from './payment-expenses';
 
 export const currencies=Object.keys(CURRENCY_SCALE) as Currency[];
 export const campaigns=['Inquiry','Quoted','Booked','Content pending','Drafting','Client review','Submitted','Published','Completed','On hold','Cancelled','Refunded'];
@@ -22,7 +22,8 @@ export function categoryOptions(events:Event[],sale:boolean,includeArchived=fals
     seen.add(key);
     return item.parent?label(item.parent,seen)+' / '+item.title:item.title;
   };
-  return all.filter(item=>includeArchived||!item.archived).map(item=>({value:item.value,label:label(item.value)}));
+  const options=all.filter(item=>includeArchived||!item.archived).map(item=>({value:item.value,label:label(item.value)}));
+  return sale?options:[...options,...paymentExpenseParts.map(part=>({value:paymentExpenseCategory(part.code),label:paymentExpenseLabel(events)+' / '+part.label}))];
 }
 export function categoryNames(events:Event[],sale:boolean){
   return categoryOptions(events,sale).map(item=>item.value);
@@ -80,6 +81,8 @@ export const openAmount=(events:Event[],doc:Event)=>{
   const reducers:Record<string,string[]>={invoice:['receipt','apply-advance','credit'],bill:['bill-payment'],advance:['apply-advance','refund']};
   return BigInt(doc.amount??'0')-events.filter(e=>reducers[doc.kind]?.includes(e.kind)&&(doc.kind==='advance'&&e.kind==='apply-advance'?e.destination===doc.id:e.target===doc.id)).reduce((n,e)=>n+BigInt(e.amount??'0'),0n);
 };
+export const refundableSaleAmount=(events:Event[],sale:Event)=>
+  BigInt(sale.amount??'0')-events.filter(e=>e.kind==='sale-refund'&&e.target===sale.id).reduce((sum,e)=>sum+BigInt(e.amount??'0'),0n);
 function allocated(events:Event[],doc:Event,n:bigint,code:string,date:string):ValuedAmount{
   const remaining=openAmount(events,doc);
   if(n<=0n||n>remaining) return fail('Amount exceeds the open balance.');
@@ -139,6 +142,7 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
   const categoryParent=(categoryKind:string,parent:string,key:string,existingParent='')=>{
     if(!parent)return '';
     const sale=categoryKind==='sale-category';
+    if(!sale&&paymentExpenseCode(parent))return fail('Choose another parent category.');
     if(!categoryNames(events,sale).includes(parent)&&parent!==existingParent)return fail('Choose an available parent category.');
     const seen=new Set([key]);
     let current=parent;
@@ -324,6 +328,33 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     const taxBase=divideRoundHalfEven(valued.functionalMinor*tax,valued.amountMinor);
     return posted(doc,[entry('ar','debit',valued),entry('revenue','credit',portion(valued.amountMinor-tax,valued.functionalMinor-taxBase)),entry('tax-payable','credit',portion(tax,taxBase))]);
   }
+  if(kind==='sale-refund'){
+    const sale=ref('sale','target');after(sale);
+    const a=account(),c=asCurrency(sale),bankCurrency=asCurrency(a),n=minor(str(f,'amount',22),c);
+    const remaining=refundableSaleAmount(events,sale);
+    if(n>remaining)return fail('Refund exceeds the remaining amount of this sale.');
+    const income=(sale.journal??[]).filter(line=>line.account_id.startsWith('income/')&&line.side==='credit');
+    if(!income.length)return fail('The original sale journal is unavailable.');
+    const original=income.reduce((sum,line)=>sum+BigInt(line.functional_minor),0n);
+    const returned=events.filter(e=>e.kind==='sale-refund'&&e.target===sale.id)
+      .flatMap(e=>e.journal??[]).filter(line=>line.account_id==='sales-credits'&&line.side==='debit')
+      .reduce((sum,line)=>sum+BigInt(line.functional_minor),0n);
+    if(returned>original)return fail('The earlier refunds cannot be reconciled with this sale.');
+    const carrying=divideRoundHalfEven((original-returned)*n,remaining);
+    const salesReturn:ValuedAmount={currency:c,amountMinor:n,functionalMinor:carrying,
+      rate:carrying?scaleRate(carrying,n):'0.000000000000000001',rateDate:date,rateSource:'Original sale value · refund'};
+    const cross=c!==bankCurrency,accountRate=cross?str(f,'accountRate',45):'';
+    let paid=n;
+    if(cross){
+      try{paid=convertMinor(n,c,bankCurrency,accountRate);}catch{return fail('Enter a positive exchange rate for the refund.');}
+      if(paid<=0n||paid>99999999999999n)return fail('The converted refund must be positive and within the transaction limit.');
+    }
+    const quote=cross&&c===base?accountRate:note('rate');
+    const cash=value(paid,bankCurrency,base,date,quote);
+    return posted(stamp({kind,title:'Sale refund · '+sale.title.slice(0,185),target:sale.id,party:sale.party,campaign:sale.campaign,
+      account:a.id,currency:c,amount:String(n),reference:note('reference',260),...(cross?{accountRate}:{})}),
+      balanceFx([entry('sales-credits','debit',salesReturn),entry(cashCode(a.id),'credit',cash)],base,date));
+  }
   if(kind==='receipt'||kind==='advance'){
     const inv=kind==='receipt'?ref('invoice','target'):null,party=inv?.party??ref('client','party').id;
     if(inv)after(inv);
@@ -455,7 +486,7 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
         v.functionalMinor=share;v.rate=share?scaleRate(share,n):'0.000000000000000001';
         v.rateSource+=' · split rounding';
       }
-      return entry((sale?'income/':'cost/')+category,sale?'credit':'debit',v);
+      return entry(sale?'income/'+category:paymentExpenseCode(category)??'cost/'+category,sale?'credit':'debit',v);
     });
     const fee=sale?minor(note('fee')||'0',c,true):0n,paymentTax=sale?minor(note('paymentTax')||'0',c,true):0n,
       additionalCharges=sale?minor(note('additionalCharges')||'0',c,true):0n;

@@ -13,3 +13,10 @@ export const paymentExpenseParts = [
 
 export const isPaymentExpense = (code: string) =>
   paymentExpenseParts.some(part => part.code === code);
+
+// The slash keeps these internal keys distinct from user-created category names.
+export const paymentExpenseCategory = (code: string) => '@payment/'+code;
+export const paymentExpenseCode = (category: string) => {
+  const code=category.startsWith('@payment/')?category.slice('@payment/'.length):'';
+  return isPaymentExpense(code)?code:undefined;
+};
