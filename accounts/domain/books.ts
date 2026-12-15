@@ -1,7 +1,7 @@
 import {companyLogo,logoMime,suppliedLogo} from './brand';
 import {directoryKinds,editableRows,references,isAudit,projectRecords,describeRecord,changeStamp} from './record-changes';
 import {accents,invoiceAmounts} from './invoice-math';
-import { CURRENCY_SCALE,convertMinor,convertMinorInverse,divideRoundHalfEven,formatMinor,parseMinor,parseRate,type Currency } from './accounting/money';
+import { CURRENCY_SCALE,convertMinor,convertMinorInverse,divideRoundHalfEven,formatMinor,groupDecimal,parseMinor,parseRate,type Currency } from './accounting/money';
 import { entry,issuedInvoice,settleForeignReceivable,transferBetweenAccounts,type ValuedAmount } from './accounting/builders';
 import { validateJournal, type PostingLine } from './accounting/posting';
 import {paymentExpenseCategory,paymentExpenseCode,paymentExpenseLabel,paymentExpenseParts} from './payment-expenses';
@@ -59,7 +59,7 @@ const minor=(v:string,c:Currency,zero=false)=>{
   if(n<(zero?0n:1n)||n>99999999999999n) return fail('Enter a positive amount within the test limit.');
   return n;
 };
-export const money=(n:bigint|string,c:Currency)=>c+' '+formatMinor(BigInt(n),c);
+export const money=(n:bigint|string,c:Currency)=>c+' '+groupDecimal(formatMinor(BigInt(n),c));
 export const workspaceCurrency=(events:Event[]):Currency=>events[0]?.currency??'USD';
 export const cashCode=(id:string)=>'cash/'+id;
 export const asCurrency=(e:Event):Currency=>e.currency??'USD';

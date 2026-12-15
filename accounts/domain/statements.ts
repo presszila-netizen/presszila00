@@ -1,6 +1,6 @@
 import {accountKind,accountName,workspaceCurrency,type Event} from './books';
 import {add,cashResults,combine,decimal,signed,type Figures,type ReportResult,type Style} from './report-data';
-import {divideRoundHalfEven,formatMinor} from './accounting/money';
+import {divideRoundHalfEven,formatMinor,groupDecimal} from './accounting/money';
 import type {Columns,ReportOptions} from './report-catalog';
 import {isPaymentExpense,paymentExpenseLabel} from './payment-expenses';
 
@@ -56,7 +56,7 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
   function row(label:string,positive:string[],style:Style='detail',negative:string[]=[]){
     if(!o.totals&&style==='subtotal')return;
     const values=columns.map(m=>{const a=combine(m,positive),b=combine(m,negative),n=a.n-b.n,den=combine(m,sales).n;
-      const cell=pct?(den?formatMinor(divideRoundHalfEven(n*10000n*(den<0n?-1n:1n),den<0n?-den:den),'USD')+'%':'—'):decimal(n,base);
+      const cell=pct?(den?groupDecimal(formatMinor(divideRoundHalfEven(n*10000n*(den<0n?-1n:1n),den<0n?-den:den),'USD'))+'%':'—'):decimal(n,base);
       return {cell,ids:[...new Set([...a.ids,...b.ids,...(pct?combine(m,sales).ids:[])])]};});
     t.rows.push([label,...values.map(v=>v.cell)]);t.styles.push(style);t.sources.push([[],...values.map(v=>v.ids)]);
   }

@@ -1,8 +1,7 @@
-import {accountKind,accountName,asCurrency,balance,cashCode,financials,openAmount,workspaceCurrency,type Event} from './books';
+import {accountKind,accountName,asCurrency,balance,cashCode,financials,money,openAmount,workspaceCurrency,type Event} from './books';
 import {typeLabel,saleKinds,expenseKinds,paymentDeductions} from './reports';
 import {decimal,signed,type ReportResult,type Style} from './report-data';
 import type {Cell} from './files/table';
-import {formatMinor} from './accounting/money';
 import {invoiceView} from './invoice-view';
 import type {ReportOptions} from './report-catalog';
 import {isPaymentExpense,paymentExpenseLabel} from './payment-expenses';
@@ -29,7 +28,7 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
       const vendor=e.party&&byId.get(e.party)?.kind==='supplier'?person(e.party):'';
       const payment=isPaymentExpense(l.account_id);
       const key=o.group==='Category'?(payment?paymentExpenseLabel(all):category):o.group==='Client'?client||'No client assigned':vendor||'No supplier assigned';
-      const list=group.get(key)??[];list.push({e,label:payment?category+' · '+e.title:e.title,who:[client,vendor].filter(Boolean).join(' / ')||'—',original:l.currency+' '+formatMinor(BigInt(l.amount_minor)*(l.side==='debit'?1n:-1n),l.currency),amount:signed(l)});group.set(key,list);
+      const list=group.get(key)??[];list.push({e,label:payment?category+' · '+e.title:e.title,who:[client,vendor].filter(Boolean).join(' / ')||'—',original:money(BigInt(l.amount_minor)*(l.side==='debit'?1n:-1n),l.currency),amount:signed(l)});group.set(key,list);
     }
     let total=0n;const sources:Event[]=[];
     for(const [key,rows] of [...group].sort(([a],[b])=>a.localeCompare(b))){section(key);let sum=0n;

@@ -4,7 +4,8 @@ import {bookUrl} from '../domain/workspace-mode';
 import {canManage} from '../domain/record-changes';
 import {RecordNavigation} from './record-navigation';
 import {useContext,useState} from 'react';
-import {accountName,asCurrency,categoryLabel,money,openAmount,refundableSaleAmount,workspaceCurrency,type Event} from '../domain/books';
+import {accountName,asCurrency,categoryLabel,currencies,money,openAmount,refundableSaleAmount,workspaceCurrency,type Event} from '../domain/books';
+import type {Currency} from '../domain/accounting/money';
 import {InvoiceDetails} from './invoice-sheet';
 import {invoiceView} from '../domain/invoice-view';
 import {today} from './forms';
@@ -29,12 +30,16 @@ export function RecordDetail({record:r,events,onInvoiceCost,onAction,showManage=
   const accountCurrency=events.find(e=>e.kind==='account'&&e.id===r.account)?.currency??asCurrency(r);
   const paymentCurrency=r.kind==='sale'||r.originalKind==='sale'?asCurrency(r):accountCurrency;
   const bankLine=r.journal?.find(l=>l.account_id==='cash/'+r.account&&l.side===(r.kind==='sale-refund'?'credit':'debit'));
+  const changeValue=(key:string,value:unknown,context:Record<string,unknown>)=>{
+    const c=typeof context.currency==='string'&&currencies.includes(context.currency as Currency)?context.currency as Currency:asCurrency(r);
+    return key==='amount'&&typeof value==='string'&&/^-?\d+$/.test(value)?money(value,c):String(value);
+  };
   const category=r.category?categoryLabel(events,r.kind==='sale',r.category):'';
   const fields=[['Recorded by',r.recordedBy],['Date',r.date],['Payment method',r.method],['Time worked',r.minutes?String(r.minutes)+' minutes':''],['Client or supplier',name(r.party)],['Charge to client',name(r.billTo)],['Tags',r.tags?.join(', ')],['US tax review',r.taxReview?'Marked for 1099 review':''],['Notes',r.notes],['Account',name(r.account)],['Destination or advance',name(r.destination)],['Source',name(r.target)],
     ['Campaign',name(r.campaign)],['Due date',r.due],['Reference',r.reference],['Details',r.detail],['Category',category],['Parent category',r.parentCategory?categoryLabel(events,r.kind==='sale-category',r.parentCategory):''],
     ['Payment fee',r.fee&&BigInt(r.fee)>0n?money(r.fee,paymentCurrency):''],['Tax deducted',r.paymentTax&&BigInt(r.paymentTax)>0n?money(r.paymentTax,paymentCurrency):''],['Other charges',r.additionalCharges&&BigInt(r.additionalCharges)>0n?money(r.additionalCharges,paymentCurrency):''],
     [r.kind==='sale-refund'?'Refund paid':'Bank received',['sale','sale-refund'].includes(r.kind)&&r.accountRate&&bankLine?money(bankLine.amount_minor,bankLine.currency):''],['Exchange rate',['sale','sale-refund'].includes(r.kind)&&r.accountRate?r.accountRate+' '+accountCurrency+' per '+asCurrency(r):''],['Instructions',r.instructions],['Terms',r.terms]].filter(x=>x[1]);
-  return <div className="record-detail">{r.kind==='client'&&action&&<button className="secondary" onClick={()=>action('client-ledger',r.id)}>View client ledger</button>}{showManage&&canManage(r)&&action&&<button className="secondary manage-inline" onClick={()=>action('manage-record',r.id)}>Manage {r.kind==='account'?'account':'record'}</button>}{r.changeBefore&&<details><summary>See original details</summary><dl>{Object.entries(r.changeBefore).filter(([,v])=>v!==undefined&&v!=='').map(([k,v])=><div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl></details>}{r.changes&&<details><summary>See saved changes</summary><dl>{Object.entries(r.changes).filter(([,v])=>v!==undefined&&v!=='').map(([k,v])=><div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl></details>}<dl>{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
+  return <div className="record-detail">{r.kind==='client'&&action&&<button className="secondary" onClick={()=>action('client-ledger',r.id)}>View client ledger</button>}{showManage&&canManage(r)&&action&&<button className="secondary manage-inline" onClick={()=>action('manage-record',r.id)}>Manage {r.kind==='account'?'account':'record'}</button>}{r.changeBefore&&<details><summary>See original details</summary><dl>{Object.entries(r.changeBefore).filter(([,v])=>v!==undefined&&v!=='').map(([k,v])=><div key={k}><dt>{k}</dt><dd>{changeValue(k,v,r.changeBefore!)}</dd></div>)}</dl></details>}{r.changes&&<details><summary>See saved changes</summary><dl>{Object.entries(r.changes).filter(([,v])=>v!==undefined&&v!=='').map(([k,v])=><div key={k}><dt>{k}</dt><dd>{changeValue(k,v,r.changes!)}</dd></div>)}</dl></details>}<dl>{fields.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
     {['invoice','bill','advance'].includes(r.kind)&&<div><dt>Still to pay</dt><dd>{money(openAmount(events,r),asCurrency(r))}</dd></div>}{r.kind==='sale'&&<div><dt>Available to refund</dt><dd>{money(refundableSaleAmount(events,r),asCurrency(r))}</dd></div>}</dl>
     {r.billTo&&['bill','expense'].includes(r.kind)&&(events.some(e=>e.kind==='invoice'&&e.billedExpense===r.id)?<p>Invoiced on {events.find(e=>e.kind==='invoice'&&e.billedExpense===r.id)?.number}</p>:onInvoiceCost?<button className="subbutton" onClick={()=>onInvoiceCost(r.id)}>Invoice this cost</button>:<p>Ready to invoice this client.</p>)}
     {r.attachment&&<a className="subbutton" download href={bookUrl('/api/documents?id='+encodeURIComponent(r.attachment),company)}>Download attached file</a>}

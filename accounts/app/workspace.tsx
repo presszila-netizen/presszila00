@@ -22,6 +22,7 @@ import {TransactionEntry} from './transaction-entry';
 import {BookSearch} from './book-search';
 import {TransactionRegister} from './transaction-register';
 import {Dashboard} from './dashboard';
+import {AccountBalances} from './account-balances';
 import {paymentExpenseCode,paymentExpenseLabel,paymentExpenseParts} from '../domain/payment-expenses';
 import {isAudit} from '../domain/record-changes';
 import {Records,RecordDetail,DataTable} from './records';
@@ -114,7 +115,6 @@ export function Workspace({member,loginUpdated,signOut,onSessionLost,openingLogo
   const directoryKind=({Accounts:'account',Campaigns:'campaign',Partners:'partner'} as Record<string,string>)[page];
   const masters=events.filter(e=>e.kind===directoryKind&&e.date<=today());
   const table=directoryKind?tableFor(events,page==='Accounts'?'Account balances':page==='Campaigns'?'Campaign profitability':'Partner balances',beforeAll(events,today()),today()):undefined;
-  if(table&&page==='Accounts')table.headings=['Account','Currency','Money in this account','Value in '+base];
   if(table)masters.forEach((r,i)=>{if(r.archived)table.rows[i][0]=r.title+' (archived)';});
   return <RecordNavigation.Provider value={viewer?undefined:launch}><div className="shell"><aside className={'sidebar'+(nav?' expanded':'')}><Brand src={brandSrc}/><button className="mobile-close" onClick={()=>setNav(false)}>Close menu</button><nav aria-label="Main navigation">{pages.map(p=><button key={p} aria-current={p===page?'page':undefined} disabled={busy} className={(p===page?'selected ':'')+(transactionPages.includes(p)&&p!=='Transactions'?'transaction-child':'')} onClick={()=>navigate(p)}><NavIcon page={p}/>{p}</button>)}</nav><div className="side-end">{member&&<><strong>{member.name} <RoleBadge role={member.role}/></strong><small>{member.email||member.username}</small><button className="secondary" onClick={signOut}>Sign out</button></>}<small>{spaceName}</small>{!company&&<a href={accountsPath("/admin")}>Open company admin</a>}</div></aside>
     <div className="main"><header className="topbar"><button className="menu" onClick={()=>setNav(!nav)} aria-expanded={nav}>Menu</button>{brandSrc&&<LogoImage className="mobile-company-mark" src={brandSrc} alt="" />}<b>{events[0].title}</b><span className="test-label">{company?'COMPANY BOOKS':'TEST BOOKS'}</span><button className="reload" disabled={refreshing||busy} onClick={()=>{setError('');setRefreshing(true);void reload();}}>{refreshing?'Refreshing…':'Refresh'}</button></header>
@@ -139,7 +139,7 @@ export function Workspace({member,loginUpdated,signOut,onSessionLost,openingLogo
       </section>;
     })}</>}
     {group&&<>{!viewer&&<div className="quick">{group.actions.map((a,i)=><button key={a} className={i?'secondary':'primary'} onClick={()=>launch(a)}>{actions[a]}</button>)}</div>}
-      {table&&<section className="panel"><h2>{page==='Accounts'?'Money in each account':page==='Campaigns'?'What each campaign earned':'Money by partner'}</h2><DataTable table={table} onRow={i=>launch('manage-record',masters[i].id)}/></section>}
+      {table&&(page==='Accounts'?<AccountBalances events={events} accounts={masters} table={table} asOf={today()} onRow={i=>launch('manage-record',masters[i].id)}/>:<section className="panel"><h2>{page==='Campaigns'?'What each campaign earned':'Money by partner'}</h2><DataTable table={table} onRow={i=>launch('manage-record',masters[i].id)}/></section>)}
       {page==='Sales'||page==='Expenses'?<TransactionRegister key={page} events={events} sales={page==='Sales'} onInvoiceCost={id=>launch('charge-client',id)} onAction={launch}/>:<section className="panel"><div className="panel-head"><h2>{page==='Clients'?'Client directory':page==='Suppliers'?'Supplier directory':'Records'}</h2>{page==='Clients'&&<button className="secondary" onClick={()=>launch('client-ledger')}>Client ledger</button>}</div><Records key={page} events={events} onAction={launch} rows={events.filter(e=>(group.kinds.includes(e.kind)||(page==='Invoices'&&e.originalKind==='invoice'))&&(page!=='Invoices'||e.kind!=='draft'||activeDraft(events,e))&&(page!=='Payments'||!e.parentDeposit))}/></section>}</>}
     {page==='Partners'&&member&&owner&&<button className="secondary" onClick={()=>navigate('Settings')}>Manage partner roles and logins</button>}
     {page==='Reports'&&<ReportCenter events={events} initialClient={initialTarget} name={reportName} open={key=>{setInitialTarget('');setReportName(key);}} from={from} to={to} setDates={(f,t)=>{setFrom(f);setTo(t);}} action={launch}/>}

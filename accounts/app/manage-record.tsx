@@ -4,8 +4,9 @@ import {activeDraft,asCurrency,balance,cashCode,categoryOptions,currencies,money
 import {canManage,changeStamp,directoryKinds,editableRows,editValues,isAudit,references} from '../domain/record-changes';
 import {EntryForm,today} from './forms';
 import {TransactionEntry} from './transaction-entry';
-import {RecordDetail,Records,kindName} from './records';
+import {FileButtons,RecordDetail,Records,kindName} from './records';
 import {paymentExpenseCode} from '../domain/payment-expenses';
+import {accountActivity} from '../domain/account-activity';
 import type {InlineSave} from './record-picker';
 
 type Props={record:Event;events:Event[];busy:boolean;save:InlineSave;close:()=>void;launch:(kind:string,id:string)=>void};
@@ -30,7 +31,7 @@ export function ManageRecord({record,events,busy,save,close,launch}:Props){
   const btn=(label:string,act:string,style='secondary')=><button type="button" className={style} disabled={busy} onClick={()=>setStep(act)}>{label}</button>;
   const actionLabel=step==='delete'?removeLabel:step==='archive'?'Archive':step==='restore'?'Restore':r.kind==='invoice'?'Void invoice':'Undo entry';
   return <div className="manage-record"><div className="record-heading"><div><span className="record-kind">{kindName(r.kind)}{r.archived?' · Archived':''}</span><h3>{r.number?r.number+' · ':''}{r.title}</h3></div><button type="button" className="linkbutton" onClick={close} disabled={busy}>Back to list</button></div>
-    {r.kind==='account'&&<p className="account-amount">Money in this account <strong>{money(balance(events,cashCode(r.id),asCurrency(r)),asCurrency(r))}</strong></p>}
+    {r.kind==='account'&&<p className="account-amount">Money in this account <strong>{money(balance(events.filter(e=>e.date<=today()),cashCode(r.id),asCurrency(r)),asCurrency(r))}</strong></p>}
     {step==='view'?<>
       <div className="quick manage-buttons">
         {r.archived?btn('Restore','restore','primary'):<>
@@ -49,6 +50,7 @@ export function ManageRecord({record,events,busy,save,close,launch}:Props){
       {directory&&used&&!r.archived&&<p>Other entries use this {textType}. Archive it to keep its history and hide it from new entries.</p>}
       {(posted||editable)&&linked.length>0&&<p>To change this entry, first open and undo or remove its linked entries below.</p>}
       <RecordDetail record={r} events={events} onAction={launch} showManage={false}/>
+      {r.kind==='account'&&<details className="numbers"><summary>Download account movements</summary><p>Includes each entry's account amount, recorded book value and rate through today so you can check the balance.</p><FileButtons table={accountActivity(events,r,today())}/></details>}
       {linked.length>0&&<section><h3>Linked entries</h3><Records events={events} rows={linked} withSearch={linked.length>8}/></section>}
     </>:step==='edit'?<>
       {directory?<form className="entry-form" onSubmit={e=>{e.preventDefault();void change(r.kind,{title:name,detail,partnerRole,currency,parentCategory});}}>

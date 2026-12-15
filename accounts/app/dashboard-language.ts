@@ -3,7 +3,7 @@ const romanUrdu:Record<string,string>={
   "Money clients still owe us": "Clients se kitne paise lene hain?",
   "Bills we still need to pay": "Humein kitne paise dene hain?",
   "Profit after costs": "Kharchay nikaal kar kitna munafa hua?",
-  "Bank, cash and PayPal added together.": "Bank, cash aur PayPal ke paise mila kar.",
+  "Recorded book values of bank, cash and PayPal accounts.": "Bank, cash aur PayPal ki darj shuda accounting value.",
   "Work we billed for and haven’t been paid for yet.": "Jin invoices ke paise abhi poore nahi mile.",
   "Unpaid bills from people we buy from.": "Suppliers ke bill jo abhi poore ada nahi hue.",
   "What we earned minus business costs, even if payment comes later.": "Poore kiye gaye kaam ki kamai mein se karobar ke kharchay nikaal kar. Is mein udhaar bhi shamil hai.",

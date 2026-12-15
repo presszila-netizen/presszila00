@@ -6,6 +6,7 @@ import {RecordPicker,type InlineSave} from './record-picker';
 import {convertMinor,parseMinor,formatMinor} from '../domain/accounting/money';
 import {activeDraft,asCurrency,campaigns,categoryOptions,currencies,money,openAmount,refundableSaleAmount,workspaceCurrency,type Event,type Fields} from '../domain/books';
 import {paymentExpenseCode} from '../domain/payment-expenses';
+import {AmountInput} from './amount-input';
 
 export const actions:Record<string,string>={
   'time-entry':'Log time','custom-invoice':'Custom invoice','show-invoice':'Invoice details','invoice-payment':'Add payment',deposit:'Add deposit',sale:'Add sale', 'charge-client':'Invoice a client for a cost',setup:'Create test books',client:'Add client',supplier:'Add supplier',partner:'Add partner',campaign:'Create campaign','campaign-status':'Update campaign',
@@ -65,9 +66,13 @@ function fieldList(kind:string,events:Event[],v:Record<string,string|boolean>,co
     return [pick('target','Cost to charge',costs.map(e=>({value:e.id,label:e.title+' · '+(events.find(p=>p.id===e.billTo)?.title??'')+' · '+money(e.amount!,asCurrency(e))}))),d,asDate('due','Payment due'),...rate(inv?.currency),{key:'confirmed',label:'The work is complete and I want to issue this invoice.',kind:'check'}];
   }
   if(kind==='bill-payment')return [pick('target','Open bill',open('bill')),acc(),amt('amount','Amount paid'),...rate(a?.currency),evidence(),d];
-  if(kind==='transfer')return [pick('account','From account',list('account'),false,'account'),pick('destination','To account',list('account'),false,'account'),
-    amt('amount','Amount sent before fees ('+(a?.currency??c)+')'),amt('received','Actual amount received ('+(which('destination')?.currency??c)+')'),amt('fee','Actual source fee',true),
-    ...rate(a?.currency),...(a?.currency!==which('destination')?.currency?rate(which('destination')?.currency,'destinationRate'):[]),evidence(),d];
+  if(kind==='transfer'){
+    const dest=which('destination'),same=!!a&&!!dest&&a.currency===dest.currency;
+    const sourceRates=rate(a?.currency).map(field=>same?{...field,hint:'Both accounts stay in '+a!.currency+'. This rate records the value in '+c+' for reports.'}:field);
+    return [pick('account','From account',list('account'),false,'account'),pick('destination','To account',list('account'),false,'account'),
+      amt('amount','Amount sent before fees ('+(a?.currency??c)+')'),{...amt('received','Actual amount received ('+(dest?.currency??c)+')'),...(same?{hint:'The same amount is received when both accounts use the same currency.'}:{})},amt('fee','Actual source fee',true),
+      ...sourceRates,...(a?.currency!==dest?.currency?rate(dest?.currency,'destinationRate'):[]),evidence(),d];
+  }
   if(['opening','contribution','drawings','partner-expense','reimbursement'].includes(kind))return [...(kind==='opening'?[]:[party('partner')]),...(kind==='partner-expense'?[]:[acc()]),
     amt('amount','Amount ('+(a?.currency??c)+')'),...rate(a?.currency),evidence(),d];
   if(kind==='statement')return [acc(),pick('status','Direction',[{value:'in',label:'Money in'},{value:'out',label:'Money out'}]),amt('amount','Statement amount'),evidence(),d];
@@ -87,11 +92,22 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
   const change=(k:string,val:string|boolean)=>setV(old=>{
     if(kind==='sale-refund'&&k==='target'&&val!==old.target){const sale=events.find(e=>e.kind==='sale'&&e.id===val);return {...old,target:val,account:sale?.account??'',amount:'',accountRate:'',rate:''};}
     if(kind==='sale-refund'&&k==='account'&&val!==old.account)return {...old,account:val,accountRate:'',rate:''};
+    if(kind==='transfer'){
+      const next={...old,[k]:val},source=events.find(e=>e.kind==='account'&&e.id===next.account),dest=events.find(e=>e.kind==='account'&&e.id===next.destination);
+      const oldSource=events.find(e=>e.kind==='account'&&e.id===old.account),oldDest=events.find(e=>e.kind==='account'&&e.id===old.destination);
+      const same=!!source&&!!dest&&source.currency===dest.currency,wasSame=!!oldSource&&!!oldDest&&oldSource.currency===oldDest.currency;
+      if(same&&['account','destination','amount'].includes(k))next.received=String(next.amount??'');
+      if(!same&&wasSame&&['account','destination'].includes(k))next.received='';
+      if(['account','destination'].includes(k)&&val!==old[k]){next.rate='';next.destinationRate='';}
+      return next;
+    }
     return {...old,[k]:val};
   });
   const invoice=kind==='invoice'||kind==='draft';
   const payment=kind==='receipt'||kind==='advance';
   const receiving=events.find(e=>e.kind==='account'&&e.id===v.account);
+  const transferDestination=kind==='transfer'?events.find(e=>e.kind==='account'&&e.id===v.destination):undefined;
+  const sameTransferCurrency=kind==='transfer'&&!!receiving&&!!transferDestination&&asCurrency(receiving)===asCurrency(transferDestination);
   const paymentCurrency=receiving?asCurrency(receiving):base;
   const paymentInvoice=events.find(e=>e.kind==='invoice'&&e.id===v.target);
   const grossText=kind==='receipt'&&receiving&&paymentInvoice&&asCurrency(paymentInvoice)!==paymentCurrency?v.received:v.amount;
@@ -122,15 +138,15 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
         <><span>{f.label}{f.optional?' (optional)':''}</span>{f.kind==='select'?<select required={!f.optional} value={String(v[f.key]??'')} onChange={e=>change(f.key,e.target.value)}>
           <option value="">{f.optional?'None':'Choose…'}</option>{f.choices?.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select>:
           f.kind==='long'?<textarea rows={2} maxLength={1000} value={String(v[f.key]??'')} onChange={e=>change(f.key,e.target.value)}/>:
-          <input required={!f.optional} type={f.kind==='date'?'date':'text'} inputMode={f.kind==='amount'?'decimal':undefined} maxLength={f.kind==='amount'?45:260}
-            value={String(v[f.key]??'')} onChange={e=>change(f.key,e.target.value)}/>}
+          f.kind==='amount'?<AmountInput required={!f.optional} readOnly={sameTransferCurrency&&f.key==='received'} maxLength={45} value={String(v[f.key]??'')} onChange={value=>change(f.key,value)}/>:
+          <input required={!f.optional} type={f.kind==='date'?'date':'text'} maxLength={260} value={String(v[f.key]??'')} onChange={e=>change(f.key,e.target.value)}/>}
           {f.hint&&<small>{f.hint}</small>}
           {f.kind==='select'&&!f.optional&&!f.choices?.length&&<small>{f.label==='Cost to charge'?'No costs are waiting to be invoiced. Choose a client under “Charge this cost to a client” when adding an expense.':'No matching records are available to choose.'}</small>}</>}
     </label>)}</div>
     {invoice&&<fieldset className="lineitems"><legend>Line items</legend>{lines.map((l,i)=><div className="line" key={i}>
-      {(['description','quantity','unit'] as const).map((k,j)=><label key={k}>{['Description','Quantity','Price each'][j]}<input required aria-label={['Description','Quantity','Price each'][j]+' for line '+(i+1)}
-        type={k==='quantity'?'number':'text'} min={k==='quantity'?1:undefined} max={k==='quantity'?999:undefined} inputMode={k==='unit'?'decimal':undefined} maxLength={k==='description'?350:22}
-        value={l[k]} onChange={e=>setLines(old=>old.map((r,n)=>n===i?{...r,[k]:e.target.value}:r))}/></label>)}
+      {(['description','quantity','unit'] as const).map((k,j)=><label key={k}>{['Description','Quantity','Price each'][j]}{k==='unit'?<AmountInput required aria-label={'Price each for line '+(i+1)} maxLength={22} value={l.unit} onChange={value=>setLines(old=>old.map((r,n)=>n===i?{...r,unit:value}:r))}/>:
+        <input required aria-label={['Description','Quantity','Price each'][j]+' for line '+(i+1)} type={k==='quantity'?'number':'text'} min={k==='quantity'?1:undefined} max={k==='quantity'?999:undefined} maxLength={k==='description'?350:22}
+        value={l[k]} onChange={e=>setLines(old=>old.map((r,n)=>n===i?{...r,[k]:e.target.value}:r))}/>}</label>)}
       {lines.length>1&&<button type="button" className="linkbutton" onClick={()=>setLines(old=>old.filter((_,n)=>n!==i))}>Remove</button>}</div>)}
       <button type="button" className="subbutton" disabled={lines.length>=20} onClick={()=>setLines(old=>[...old,{description:'',quantity:'1',unit:''}])}>Add line item</button></fieldset>}
     {invoice&&<div className="tx-total"><span>Invoice total</span><strong aria-live="polite">{invoiceTotal===null?'Check amounts':money(invoiceTotal,String(v.currency) as typeof base)}</strong></div>}

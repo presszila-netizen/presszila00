@@ -21,6 +21,17 @@ export function formatMinor(value: bigint, currency: Currency): string {
   return `${negative ? '-' : ''}${scale ? `${digits.slice(0, -scale)}.${digits.slice(-scale)}` : digits}`;
 }
 
+/** Group a decimal string for display without converting it to a floating-point number. */
+export function groupDecimal(value: string): string {
+  const match=/^(-?)(\d+)(\.\d*)?$/.exec(value);
+  return match?match[1]+match[2].replace(/\B(?=(\d{3})+(?!\d))/g,',')+(match[3]??''):value;
+}
+
+/** Accept a correctly grouped pasted value without accepting ambiguous comma placement. */
+export function ungroupInput(value: string): string {
+  return /^-?\d{1,3}(?:,\d{3})+(?:\.\d*)?$/.test(value)?value.replaceAll(',',''):value;
+}
+
 /** Decimal rate as an exact fraction, limited to 18 decimal places to match the database. */
 export function parseRate(rate: string): { numerator: bigint; denominator: bigint } {
   const match = /^(\d+)(?:\.(\d{1,18}))?$/.exec(rate.trim());

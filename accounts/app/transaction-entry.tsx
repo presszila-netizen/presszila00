@@ -4,6 +4,7 @@ import {categoryOptions,currencies,workspaceCurrency,asCurrency,openAmount,money
 import {convertMinor,parseMinor,formatMinor,type Currency} from '../domain/accounting/money';
 import {RecordPicker,type InlineSave} from './record-picker';
 import {paymentExpenseCode} from '../domain/payment-expenses';
+import {AmountInput} from './amount-input';
 
 type Row={key:number;amount:string;category:string;type?:string;target?:string;party?:string;source?:string;sourceRate?:string;originalAmount?:string;fee?:string;paymentTax?:string;additionalCharges?:string};
 const day=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Karachi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
@@ -72,11 +73,11 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
       picker(deposit?'Paid to account':sale?'Money went into':'Paid from','account',account,changeAccount,true)}
     {sale&&<label>Sale currency<select value={currency} onChange={e=>changeSaleCurrency(e.target.value as Currency)}>{currencies.map(c=><option key={c}>{c}</option>)}</select><small>Enter the sale and deductions in this currency. Changing it clears those amounts so you can enter them again.</small></label>}
     {bill&&<label>Pay by<input type="date" min={date} required value={due} onChange={e=>setDue(e.target.value)}/></label>}
-    {crossCurrency&&<label>{bankCurrency} for 1 {currency}<input inputMode="decimal" required value={accountRate} onChange={e=>setAccountRate(e.target.value)}/><small>Use the exchange rate applied to this payment.</small></label>}
-    {currency!==base&&(!sale||!ac||currency===bankCurrency||bankCurrency!==base)&&<label>{currency} for 1 {base}<input inputMode="decimal" required value={rate} onChange={e=>setRate(e.target.value)}/><small>Use the exchange rate on this date for reports.</small></label>}</div>
+    {crossCurrency&&<label>{bankCurrency} for 1 {currency}<AmountInput required value={accountRate} onChange={setAccountRate}/><small>Use the exchange rate applied to this payment.</small></label>}
+    {currency!==base&&(!sale||!ac||currency===bankCurrency||bankCurrency!==base)&&<label>{currency} for 1 {base}<AmountInput required value={rate} onChange={setRate}/><small>Use the exchange rate on this date for reports.</small></label>}</div>
     {deposit&&picker('Client','client',party,setParty,rows.some(r=>r.type==='advance'))}
     <fieldset className="split-box"><legend>{deposit?'Deposit details':sale?'What did you sell?':bill?'What is the bill for?':'What did you pay for?'}</legend>
-    {rows.map((r,i)=><div className={'split-row'+(deposit?' deposit-row':'')} key={r.key}><label>Amount ({currency})<input aria-label={'Amount for row '+(i+1)} inputMode="decimal" placeholder="0.00" required maxLength={22} value={r.amount} onChange={e=>update(r.key,{amount:e.target.value})}/></label>
+    {rows.map((r,i)=><div className={'split-row'+(deposit?' deposit-row':'')} key={r.key}><label>Amount ({currency})<AmountInput aria-label={'Amount for row '+(i+1)} placeholder="0.00" required maxLength={22} value={r.amount} onChange={value=>update(r.key,{amount:value})}/></label>
       {deposit&&<label>Category<select required value={r.type??''} onChange={e=>update(r.key,{type:e.target.value,target:'',source:'',category:'',party:'',originalAmount:'',sourceRate:'',fee:'',paymentTax:'',additionalCharges:''})}>
         <option value="">Choose why money came in</option><option value="receipt">Payment for an invoice</option><option value="advance">Client advance for future work</option><option value="sale">Paid for delivered work</option><option value="contribution">Money a partner put in</option><option value="transfer">Transfer from another account</option></select></label>}
       {(!deposit||r.type==='sale')&&<RecordPicker {...common} label={deposit?'Sale category':'Category'} required entity={sale||deposit?'sale-category':'expense-category'} value={r.category} onChange={category=>update(r.key,{category})}
@@ -84,17 +85,17 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
       {deposit&&r.type==='receipt'&&<RecordPicker {...common} label="Invoice" required value={r.target??''} onChange={target=>update(r.key,{target,originalAmount:''})} choices={events.filter(v=>v.kind==='invoice'&&openAmount(events,v)>0n&&(!party||v.party===party)).map(v=>({value:v.id,label:v.number+' · '+v.detail+' · '+money(openAmount(events,v),asCurrency(v))}))}/>}
       {deposit&&r.type==='contribution'&&picker('Partner','partner',r.party??'',party=>update(r.key,{party}),true)}
       {deposit&&r.type==='transfer'&&<RecordPicker {...common} label="From account" entity="account" required value={r.source??''} onChange={source=>update(r.key,{source,originalAmount:'',sourceRate:''})} choices={options('account').filter(o=>o.value!==account)}/>}
-      {deposit&&['receipt','advance','sale'].includes(r.type??'')&&(['fee','paymentTax','additionalCharges'] as const).map((field,index)=><label key={field}>{['Fee deducted','Tax deducted','Other charges deducted'][index]} ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={r[field]??''} onChange={e=>update(r.key,{[field]:e.target.value})}/></label>)}
+      {deposit&&['receipt','advance','sale'].includes(r.type??'')&&(['fee','paymentTax','additionalCharges'] as const).map((field,index)=><label key={field}>{['Fee deducted','Tax deducted','Other charges deducted'][index]} ({currency})<AmountInput placeholder="0.00" maxLength={22} value={r[field]??''} onChange={value=>update(r.key,{[field]:value})}/></label>)}
       {deposit&&(()=>{const other=events.find(v=>v.id===(r.type==='receipt'?r.target:r.type==='transfer'?r.source:undefined));if(!other||other.currency===currency)return null;
-        return <><label>{r.type==='receipt'?'Amount paid on invoice':'Amount sent'} ({other.currency})<input required inputMode="decimal" value={r.originalAmount??''} onChange={e=>update(r.key,{originalAmount:e.target.value})}/></label>
-        {r.type==='transfer'&&other.currency!==base&&<label>{other.currency} for 1 {base}<input required inputMode="decimal" value={r.sourceRate??''} onChange={e=>update(r.key,{sourceRate:e.target.value})}/></label>}</>;})()}
+        return <><label>{r.type==='receipt'?'Amount paid on invoice':'Amount sent'} ({other.currency})<AmountInput required value={r.originalAmount??''} onChange={value=>update(r.key,{originalAmount:value})}/></label>
+        {r.type==='transfer'&&other.currency!==base&&<label>{other.currency} for 1 {base}<AmountInput required value={r.sourceRate??''} onChange={value=>update(r.key,{sourceRate:value})}/></label>}</>;})()}
       {rows.length>1&&<button type="button" className="linkbutton" aria-label={'Remove row '+(i+1)} onClick={()=>setRows(prev=>prev.filter(x=>x.key!==r.key))}>Remove</button>}</div>)}
     <button type="button" className="subbutton" disabled={rows.length>=20} onClick={()=>{setRows(old=>[...old,{key:next,amount:'',category:''}]);setNext(n=>n+1);}}>+ Add split</button></fieldset>
     {!sale&&!deposit&&rows.some(row=>paymentExpenseCode(row.category))&&<p>Only enter a fee or tax here if it was not already recorded as a deduction from a payment.</p>}
     {sale&&<fieldset className="split-box"><legend>Deductions from the payment</legend><div className="fields">
-      <label>Fee deducted ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={fee} onChange={e=>setFee(e.target.value)}/></label>
-      <label>Tax deducted ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={paymentTax} onChange={e=>setPaymentTax(e.target.value)}/></label>
-      <label>Other charges deducted ({currency})<input inputMode="decimal" placeholder="0.00" maxLength={22} value={additionalCharges} onChange={e=>setAdditionalCharges(e.target.value)}/></label>
+      <label>Fee deducted ({currency})<AmountInput placeholder="0.00" maxLength={22} value={fee} onChange={setFee}/></label>
+      <label>Tax deducted ({currency})<AmountInput placeholder="0.00" maxLength={22} value={paymentTax} onChange={setPaymentTax}/></label>
+      <label>Other charges deducted ({currency})<AmountInput placeholder="0.00" maxLength={22} value={additionalCharges} onChange={setAdditionalCharges}/></label>
       </div><small>Enter amounts deducted from the sale. They are recorded as expenses.</small></fieldset>}
     <button type="button" className="details-toggle" aria-expanded={details} onClick={()=>{const unfinished=extra.current?.querySelector<HTMLInputElement>('input:invalid');if(unfinished){unfinished.reportValidity();return;}setDetails(!details);}}>{details?'Hide extra details':'Show extra details'}</button>
     {details&&<div ref={extra} className="fields extra-details"><label>{deposit?'Deposit name':sale?'Sale name':'Expense name'}<input maxLength={200} value={title} onChange={e=>setTitle(e.target.value)}/></label>
