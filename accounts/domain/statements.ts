@@ -78,7 +78,7 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
     const operatingExpenses=expenses.filter(k=>k!=='fx-loss'),paymentExpenses=operatingExpenses.filter(isPaymentExpense);
     section('Sales');accounts(sales);row('Net sales',sales,'subtotal');
     section('Expenses');accounts(operatingExpenses.filter(k=>!isPaymentExpense(k)));
-    if(paymentExpenses.length){const label=paymentExpenseLabel(all);section(label);accounts(paymentExpenses);row(label+' total',paymentExpenses,'subtotal');}
+    if(paymentExpenses.length)row(paymentExpenseLabel(all),paymentExpenses);
     row('Total operating expenses',operatingExpenses,'subtotal');
     row('Operating income',sales,'subtotal',operatingExpenses);
     if(keys.includes('fx-gain')||keys.includes('fx-loss')){section('Exchange differences');accounts(['fx-gain','fx-loss'].filter(k=>keys.includes(k)));}

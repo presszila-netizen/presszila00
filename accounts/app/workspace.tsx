@@ -23,7 +23,7 @@ import {BookSearch} from './book-search';
 import {TransactionRegister} from './transaction-register';
 import {Dashboard} from './dashboard';
 import {AccountBalances} from './account-balances';
-import {paymentExpenseCode,paymentExpenseLabel,paymentExpenseParts} from '../domain/payment-expenses';
+import {paymentExpenseCategoryRecord,paymentExpenseCategoryRecordId,paymentExpenseCode,paymentExpenseLabel} from '../domain/payment-expenses';
 import {isAudit} from '../domain/record-changes';
 import {Records,RecordDetail,DataTable} from './records';
 const pages=['Dashboard','Clients','Campaigns','Transactions','Sales','Payments','Expenses','Invoices','Categories','Suppliers','Accounts','Reconciliation','Partners','Reports','Documents','Settings'];
@@ -133,8 +133,8 @@ export function Workspace({member,loginUpdated,signOut,onSessionLost,openingLogo
       const customized=new Set(custom.map(e=>e.categoryKey??e.title));
       const builtIn=categoryOptions([],sale).filter(c=>!paymentExpenseCode(c.value)&&!customized.has(c.value));
       return <section className="panel" key={kind}><div className="panel-head"><div><h2>{sale?'Income categories':'Expense categories'}</h2><p>Categories can be grouped under a parent category.</p></div>{!viewer&&<button className="secondary" onClick={()=>launch(kind)}>{actions[kind]}</button>}</div>
-        <Records events={events} rows={custom} onAction={launch} empty="No custom categories yet."/>
-        {!sale&&<details className="numbers"><summary>{paymentExpenseLabel(events)}</summary><ul>{paymentExpenseParts.map(part=><li key={part.code}>{part.label}</li>)}</ul><small>Amounts can come from sales, payments or a separate manual expense. Do not enter the same deduction twice.</small>{!viewer&&<div><button type="button" className="secondary" onClick={()=>launch('payment-expense-name')}>Rename category</button> <button type="button" className="secondary" onClick={()=>{setPage('Expenses');launch('expense');}}>Add expense</button></div>}</details>}
+        <Records events={events} rows={sale?custom:[...custom,paymentExpenseCategoryRecord(events)]} onAction={launch} empty="No custom categories yet."
+          manageTarget={r=>r.id===paymentExpenseCategoryRecordId?(viewer?null:{kind:'payment-expense-name',id:''}):undefined}/>
         {builtIn.length>0&&<details className="numbers"><summary>Built-in categories</summary><div className="record-list">{builtIn.map(c=><div className="category-default" key={c.value}><span>{c.label}</span>{!viewer&&<button type="button" className="secondary" aria-label={'Manage '+c.label} disabled={busy} onClick={async()=>{const id=await save(kind,{date:today(),title:c.value,defaultCategory:c.value},undefined,true);if(id)launch('manage-record',id);}}>Manage</button>}</div>)}</div></details>}
       </section>;
     })}</>}

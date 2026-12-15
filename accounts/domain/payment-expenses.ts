@@ -16,6 +16,13 @@ export const isPaymentExpense = (code: string) =>
 
 // The slash keeps these internal keys distinct from user-created category names.
 export const paymentExpenseCategory = (code: string) => '@payment/'+code;
+// New manual expenses use one category. The old keys remain valid for saved records.
+export const paymentExpenseCategoryKey = paymentExpenseCategory('fees');
+export const paymentExpenseCategoryRecordId = '@payment/category';
+export const paymentExpenseCategoryRecord = (events:Event[]):Event => ({
+  id:paymentExpenseCategoryRecordId,kind:'expense-category',date:'',
+  title:paymentExpenseLabel(events),categoryKey:paymentExpenseCategoryKey,
+});
 export const paymentExpenseCode = (category: string) => {
   const code=category.startsWith('@payment/')?category.slice('@payment/'.length):'';
   return isPaymentExpense(code)?code:undefined;

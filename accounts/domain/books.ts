@@ -4,7 +4,7 @@ import {accents,invoiceAmounts} from './invoice-math';
 import { CURRENCY_SCALE,convertMinor,convertMinorInverse,divideRoundHalfEven,formatMinor,groupDecimal,parseMinor,parseRate,type Currency } from './accounting/money';
 import { entry,issuedInvoice,settleForeignReceivable,transferBetweenAccounts,type ValuedAmount } from './accounting/builders';
 import { validateJournal, type PostingLine } from './accounting/posting';
-import {paymentExpenseCategory,paymentExpenseCode,paymentExpenseLabel,paymentExpenseParts} from './payment-expenses';
+import {isPaymentExpense,paymentExpenseCategoryKey,paymentExpenseCode,paymentExpenseLabel} from './payment-expenses';
 
 export const currencies=Object.keys(CURRENCY_SCALE) as Currency[];
 export const campaigns=['Inquiry','Quoted','Booked','Content pending','Drafting','Client review','Submitted','Published','Completed','On hold','Cancelled','Refunded'];
@@ -23,12 +23,13 @@ export function categoryOptions(events:Event[],sale:boolean,includeArchived=fals
     return item.parent?label(item.parent,seen)+' / '+item.title:item.title;
   };
   const options=all.filter(item=>includeArchived||!item.archived).map(item=>({value:item.value,label:label(item.value)}));
-  return sale?options:[...options,...paymentExpenseParts.map(part=>({value:paymentExpenseCategory(part.code),label:paymentExpenseLabel(events)+' / '+part.label}))];
+  return sale?options:[...options,{value:paymentExpenseCategoryKey,label:paymentExpenseLabel(events)}];
 }
 export function categoryNames(events:Event[],sale:boolean){
   return categoryOptions(events,sale).map(item=>item.value);
 }
 export function categoryLabel(events:Event[],sale:boolean,key:string){
+  if(!sale&&paymentExpenseCode(key))return paymentExpenseLabel(events);
   return categoryOptions(events,sale,true).find(item=>item.value===key)?.label??key;
 }
 export type Item={itemName?:string;description:string;quantity:number;unit:string};
@@ -571,7 +572,9 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     const allowed=categoryNames(events,sale);
     const splits=raw.map(row=>{
       if(!obj(row))return fail('Check each amount and category.');
-      const category=option(str(row,'category',80),allowed),n=minor(str(row,'amount',22),c);
+      const choice=str(row,'category',80);
+      // Keep accepting the older, saved tax and extra-charge keys for corrections.
+      const category=!sale&&paymentExpenseCode(choice)?choice:option(choice,allowed),n=minor(str(row,'amount',22),c);
       return {category,amount:String(n)};
     });
     const total=splits.reduce((sum,row)=>sum+BigInt(row.amount),0n);
@@ -694,10 +697,10 @@ export function accountKind(code:string){
   if(code.startsWith('cash/')||code==='ar')return 'Asset';
   if(code==='ap'||code==='tax-payable'||code==='advances'||code.startsWith('partner-payable/'))return 'Liability';
   if(code.startsWith('income/')||code==='revenue'||code==='sales-credits'||code==='fx-gain')return 'Income';
-  if(code==='fees'||code==='payment-tax'||code==='payment-extra-charges'||code==='fx-loss'||code.startsWith('cost/'))return 'Expense';
+  if(isPaymentExpense(code)||code==='fx-loss'||code.startsWith('cost/'))return 'Expense';
   return 'Equity';
 }
-const labels:Record<string,string>={'tax-payable':'Tax payable',ar:'Accounts receivable',ap:'Accounts payable',advances:'Customer advances',revenue:'Earned service revenue',fees:'Payment and bank fees','payment-tax':'Payment taxes','payment-extra-charges':'Additional payment charges','fx-gain':'Exchange gains','fx-loss':'Exchange losses','sales-credits':'Sales credits','opening-equity':'Opening equity'};
+const labels:Record<string,string>={'tax-payable':'Tax payable',ar:'Accounts receivable',ap:'Accounts payable',advances:'Customer advances',revenue:'Earned service revenue',fees:'Payment fees and manual deductions','payment-tax':'Payment taxes','payment-extra-charges':'Additional payment charges','fx-gain':'Exchange gains','fx-loss':'Exchange losses','sales-credits':'Sales credits','opening-equity':'Opening equity'};
 export function accountName(events:Event[],code:string){
   if(labels[code])return labels[code];
   const [part,id]=code.split('/');

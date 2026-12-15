@@ -77,7 +77,7 @@ test('sale deductions preserve gross income and show the net cash and costs',()=
   assert.equal(sale.journal?.find(l=>l.account_id==='payment-tax')?.functional_minor,'2500');
   assert.equal(editValues(sale,b.events).paymentTax,'25.00');
   const report=buildReport(b.events,'Expense register',defaultOptions('2026-08-01','2026-08-31'));
-  assert.ok(report.rows.some(row=>row.includes('Payment deductions / Payment tax')&&JSON.stringify(row).includes('25.00')));
+  assert.ok(report.rows.some(row=>row.includes('Payment deduction')&&JSON.stringify(row).includes('40.00')));
   assert.throws(()=>b.save('sale',{date,account:b.bank.id,amount:'500',category:'PR placements',paymentTax:'500'}),/less than/);
 });
 
@@ -91,7 +91,7 @@ test('a USD sale can be received into a PKR account, with USD deductions and a s
   assert.equal(financials(b.events).cash,48072n);
   assert.deepEqual(paymentDeductions(b.events,[sale]).map(item=>[item.amount,item.currency]),[[828n,'USD'],[1000n,'USD'],[100n,'USD']]);
   const report=buildReport(b.events,'Expense register',defaultOptions('2026-08-01','2026-08-31'));
-  assert.ok(report.rows.some(row=>row.includes('Payment deductions / Payment fee')&&row.includes('USD')&&JSON.stringify(row).includes('8.28')));
+  assert.ok(report.rows.some(row=>row.includes('Payment deduction')&&row.includes('USD')&&JSON.stringify(row).includes('19.28')));
   const original=editValues(sale,b.events);
   assert.equal(original.accountRate,'265');assert.equal(original.fee,'8.28');assert.equal(original.currency,'USD');
   b.save('correct-entry',{date,target:sale.id,expected:changeStamp(sale),reason:'Correct amount',values:{...original,amount:'600',splits:[{category:'PR placements',amount:'600'}]}});
@@ -161,9 +161,9 @@ test('dashboard groups tax, fees and charges under one expense with separate det
   const options=defaultOptions('2026-08-01','2026-08-31');
   const expenses=buildReport(b.events,'Expense summary',options);
   assert.ok(expenses.rows.some(row=>row.includes('Payment deductions')));
-  assert.ok(expenses.rows.some(row=>JSON.stringify(row).includes('Payment taxes')));
+  assert.ok(expenses.rows.some(row=>JSON.stringify(row).includes('USD 6.00')));
   const profit=buildReport(b.events,'Profit and loss',options);
-  assert.ok(profit.rows.some(row=>row.includes('Payment deductions total')&&JSON.stringify(row).includes('6.00')));
+  assert.ok(profit.rows.some(row=>row.includes('Payment deductions')&&JSON.stringify(row).includes('6.00')));
   const expenseTotal=profit.rows.find(row=>row.includes('Total operating expenses'));
   assert.ok(expenseTotal&&JSON.stringify(expenseTotal).includes('526.00'));
 });
@@ -197,7 +197,7 @@ test('renaming the payment parent preserves old entries and updates charts and r
   const summary=buildReport(b.events,'Expense summary',options);
   assert.ok(summary.rows.some(row=>row.includes('Processing charges')));
   const report=buildReport(b.events,'Profit and loss',options);
-  assert.ok(report.rows.some(row=>row.includes('Processing charges total')&&JSON.stringify(row).includes('40.00')));
+  assert.ok(report.rows.some(row=>row.includes('Processing charges')&&JSON.stringify(row).includes('40.00')));
   assert.throws(()=>b.save('payment-expense-name',{date,title:'Software'}),/different expense category name/);
   assert.throws(()=>b.save('payment-expense-name',{date,title:'Invalid / Name'}),/different expense category name/);
   b.save('payment-expense-name',{date,title:'Payment deductions'});

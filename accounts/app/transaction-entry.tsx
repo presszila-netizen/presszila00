@@ -3,7 +3,7 @@ import {useRef,useState,type FormEvent} from 'react';
 import {categoryOptions,currencies,workspaceCurrency,asCurrency,openAmount,money,type Fields,type Event} from '../domain/books';
 import {convertMinor,parseMinor,formatMinor,type Currency} from '../domain/accounting/money';
 import {RecordPicker,type InlineSave} from './record-picker';
-import {paymentExpenseCode} from '../domain/payment-expenses';
+import {paymentExpenseCategoryKey,paymentExpenseCode} from '../domain/payment-expenses';
 import {AmountInput} from './amount-input';
 
 type Row={key:number;amount:string;category:string;type?:string;target?:string;party?:string;source?:string;sourceRate?:string;originalAmount?:string;fee?:string;paymentTax?:string;additionalCharges?:string};
@@ -80,7 +80,7 @@ export function TransactionEntry({kind,events,busy,save,cancel,initial={},formId
     {rows.map((r,i)=><div className={'split-row'+(deposit?' deposit-row':'')} key={r.key}><label>Amount ({currency})<AmountInput aria-label={'Amount for row '+(i+1)} placeholder="0.00" required maxLength={22} value={r.amount} onChange={value=>update(r.key,{amount:value})}/></label>
       {deposit&&<label>Category<select required value={r.type??''} onChange={e=>update(r.key,{type:e.target.value,target:'',source:'',category:'',party:'',originalAmount:'',sourceRate:'',fee:'',paymentTax:'',additionalCharges:''})}>
         <option value="">Choose why money came in</option><option value="receipt">Payment for an invoice</option><option value="advance">Client advance for future work</option><option value="sale">Paid for delivered work</option><option value="contribution">Money a partner put in</option><option value="transfer">Transfer from another account</option></select></label>}
-      {(!deposit||r.type==='sale')&&<RecordPicker {...common} label={deposit?'Sale category':'Category'} required entity={sale||deposit?'sale-category':'expense-category'} value={r.category} onChange={category=>update(r.key,{category})}
+      {(!deposit||r.type==='sale')&&<RecordPicker {...common} label={deposit?'Sale category':'Category'} required entity={sale||deposit?'sale-category':'expense-category'} value={!sale&&!deposit&&paymentExpenseCode(r.category)?paymentExpenseCategoryKey:r.category} onChange={category=>update(r.key,{category})}
         choices={categoryOptions(events,sale||deposit)}/>}
       {deposit&&r.type==='receipt'&&<RecordPicker {...common} label="Invoice" required value={r.target??''} onChange={target=>update(r.key,{target,originalAmount:''})} choices={events.filter(v=>v.kind==='invoice'&&openAmount(events,v)>0n&&(!party||v.party===party)).map(v=>({value:v.id,label:v.number+' · '+v.detail+' · '+money(openAmount(events,v),asCurrency(v))}))}/>}
       {deposit&&r.type==='contribution'&&picker('Partner','partner',r.party??'',party=>update(r.key,{party}),true)}

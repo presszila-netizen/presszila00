@@ -1,5 +1,5 @@
 import {accountKind,accountName,asCurrency,balance,cashCode,financials,money,openAmount,workspaceCurrency,type Event} from './books';
-import {typeLabel,saleKinds,expenseKinds,paymentDeductions} from './reports';
+import {typeLabel,saleKinds,expenseHistoryRecords} from './reports';
 import {decimal,signed,type ReportResult,type Style} from './report-data';
 import type {Cell} from './files/table';
 import {invoiceView} from './invoice-view';
@@ -20,7 +20,7 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
   function tally(k:string,n:bigint,e:Event){const r=aggregate.get(k)??{n:0n,events:[]};r.n+=n;r.events.push(e);aggregate.set(k,r);}
   if(name==='Expense summary'){
     t.headings=['Date','Expense or description','Client / supplier','Original amount','Amount ('+base+')'];
-    const group=new Map<string,{e:Event;label:string;who:string;original:string;amount:bigint}[]>();
+    const group=new Map<string,{e:Event;label:string;who:string;currency:typeof base;original:bigint;amount:bigint;payment:boolean}[]>();
     for(const e of period)for(const l of e.journal??[]){
       if(accountKind(l.account_id)!=='Expense')continue;
       const source=byId.get(e.target??''),category=accountName(all,l.account_id);
@@ -28,11 +28,15 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
       const vendor=e.party&&byId.get(e.party)?.kind==='supplier'?person(e.party):'';
       const payment=isPaymentExpense(l.account_id);
       const key=o.group==='Category'?(payment?paymentExpenseLabel(all):category):o.group==='Client'?client||'No client assigned':vendor||'No supplier assigned';
-      const list=group.get(key)??[];list.push({e,label:payment?category+' · '+e.title:e.title,who:[client,vendor].filter(Boolean).join(' / ')||'—',original:money(BigInt(l.amount_minor)*(l.side==='debit'?1n:-1n),l.currency),amount:signed(l)});group.set(key,list);
+      const list=group.get(key)??[],original=BigInt(l.amount_minor)*(l.side==='debit'?1n:-1n);
+      const existing=payment?list.find(item=>item.payment&&item.e.id===e.id&&item.currency===l.currency):undefined;
+      if(existing){existing.original+=original;existing.amount+=signed(l);}
+      else list.push({e,label:e.title,who:[client,vendor].filter(Boolean).join(' / ')||'—',currency:l.currency,original,amount:signed(l),payment});
+      group.set(key,list);
     }
     let total=0n;const sources:Event[]=[];
     for(const [key,rows] of [...group].sort(([a],[b])=>a.localeCompare(b))){section(key);let sum=0n;
-      for(const x of rows){row([x.e.date,x.label,x.who,x.original,fmt(x.amount)],[x.e]);sum+=x.amount;sources.push(x.e);}
+      for(const x of rows){row([x.e.date,x.label,x.who,money(x.original,x.currency),fmt(x.amount)],[x.e]);sum+=x.amount;sources.push(x.e);}
       row(['',key+' total','','',fmt(sum)],rows.map(x=>x.e),'subtotal');total+=sum;}
     if(sources.length)row(['','Total expenses','','',fmt(total)],sources,'total');
   }else if(name==='Taxes invoiced'){
@@ -84,18 +88,16 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
       for(const e of period)for(const l of e.journal??[])if(l.account_id===code){running+=signed(l);row([e.date,(e.number??e.title)+(l.valuation_only?' · book value adjustment':''),fmt(l.side==='debit'?l.functional_minor:0n),fmt(l.side==='credit'?l.functional_minor:0n),fmt(running)],[e]);}
       row(['','Closing balance','','',fmt(running)],selected.filter(e=>e.date<=o.to&&e.journal?.some(l=>l.account_id===code)),'subtotal');}
   }else if(name==='Sales register'||name==='Expense register'){
-    t.headings=['Date','Type','Name or number','Client / supplier','Currency','Amount'];const kinds=name==='Sales register'?saleKinds:expenseKinds;
-    for(const e of period.filter(e=>kinds.includes(e.kind))){const c=asCurrency(e);row([e.date,typeLabel(e.kind),e.number??e.title,person(e.party),c,decimal(e.amount!,c)],[e]);tally(e.kind+' '+c,BigInt(e.amount!),e);}
-    if(name==='Expense register'){
-      const deductionTotals=new Map<string,{label:string;currency:typeof base;amount:bigint;events:Event[]}>();
-      for(const item of paymentDeductions(all,period)){
-        row([item.event.date,paymentExpenseLabel(all)+' / '+item.label,item.event.number??item.event.title,person(item.event.party),item.currency,decimal(item.amount,item.currency)],[item.event]);
-        const key=item.label+' '+item.currency,total=deductionTotals.get(key)??{label:item.label,currency:item.currency,amount:0n,events:[]};
-        total.amount+=item.amount;total.events.push(item.event);deductionTotals.set(key,total);
-      }
-      for(const total of deductionTotals.values())row(['',total.label+' total','','',total.currency,decimal(total.amount,total.currency)],total.events,'subtotal');
+    t.headings=['Date','Type','Name or number','Client / supplier','Currency','Amount'];
+    const records=name==='Sales register'?period.filter(e=>saleKinds.includes(e.kind)):expenseHistoryRecords(all,period);
+    const totals=new Map<string,{label:string;currency:typeof base;amount:bigint;events:Event[]}>();
+    for(const e of records){
+      const c=asCurrency(e),source=e.kind==='payment-deduction'?byId.get(e.target??'')??e:e;
+      row([e.date,typeLabel(e.kind),e.number??e.title,person(e.party),c,decimal(e.amount!,c)],[source]);
+      const key=e.kind+' '+c,total=totals.get(key)??{label:typeLabel(e.kind),currency:c,amount:0n,events:[]};
+      total.amount+=BigInt(e.amount!);total.events.push(source);totals.set(key,total);
     }
-    for(const x of aggregate.values()){const e=x.events[0],c=asCurrency(e);row(['',typeLabel(e.kind)+' total','','',c,decimal(x.n,c)],x.events,'subtotal');}
+    for(const total of totals.values())row(['',total.label+' total','','',total.currency,decimal(total.amount,total.currency)],total.events,'subtotal');
   }else if(name==='Account balances'||name==='Trial balance'||name==='Partner balances'||name==='Campaign profitability'){
     if(name==='Trial balance'){
       t.headings=['Account','Debit ('+base+')','Credit ('+base+')'];let dr=0n,cr=0n;const refs=asOf.filter(e=>e.journal);

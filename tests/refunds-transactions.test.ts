@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {balance,cashCode,categoryLabel,categoryOptions,financials,prepare,refundableSaleAmount,type Event,type Fields} from '../accounts/domain/books';
 import {dashboardCharts} from '../accounts/domain/dashboard-charts';
 import {changeStamp,editValues,projectRecords} from '../accounts/domain/record-changes';
-import {paymentExpenseCategory,paymentExpenseGroup} from '../accounts/domain/payment-expenses';
+import {paymentExpenseCategory,paymentExpenseCategoryKey,paymentExpenseGroup} from '../accounts/domain/payment-expenses';
 import {paymentDeductions} from '../accounts/domain/reports';
 import {buildReport} from '../accounts/domain/report-center';
 import {defaultOptions} from '../accounts/domain/report-catalog';
@@ -98,8 +98,8 @@ test('a paid sale inside a split deposit can be refunded without undoing the dep
 
 test('manual payment fees and taxes use the same grouped expense accounts',()=>{
   const b=books(),fee=paymentExpenseCategory('fees'),tax=paymentExpenseCategory('payment-tax'),extra=paymentExpenseCategory('payment-extra-charges');
-  for(const key of [fee,tax,extra])assert.ok(categoryOptions(b.events,false).some(c=>c.value===key));
-  assert.equal(categoryLabel(b.events,false,tax),'Payment deductions / Payment taxes');
+  assert.deepEqual(categoryOptions(b.events,false).filter(c=>c.value.startsWith('@payment/')).map(c=>c.value),[paymentExpenseCategoryKey]);
+  assert.equal(categoryLabel(b.events,false,tax),'Payment deductions');
   const expense=b.save('expense',{date:'2026-08-05',account:b.bank.id,amount:'10',splits:[{category:fee,amount:'4'},{category:tax,amount:'5'},{category:extra,amount:'1'}]});
   const bill=b.save('bill',{date:'2026-08-05',due:'2026-08-15',currency:'USD',amount:'7',category:tax});
   assert.deepEqual(expense.journal?.filter(l=>l.side==='debit').map(l=>l.account_id),['fees','payment-tax','payment-extra-charges']);
@@ -107,6 +107,6 @@ test('manual payment fees and taxes use the same grouped expense accounts',()=>{
   assert.equal(paymentDeductions(b.events,[expense,bill]).length,0);
   assert.equal(dashboardCharts(b.events,'2026-08-31',12).groups.find(g=>g.key===paymentExpenseGroup)?.amount,1700n);
   b.save('payment-expense-name',{date:'2026-08-05',title:'Taxes and fees'});
-  assert.equal(categoryLabel(b.events,false,tax),'Taxes and fees / Payment taxes');
+  assert.equal(categoryLabel(b.events,false,tax),'Taxes and fees');
   assert.throws(()=>b.save('expense-category',{date:'2026-08-05',title:'Invalid child',parentCategory:tax}),/parent category/);
 });

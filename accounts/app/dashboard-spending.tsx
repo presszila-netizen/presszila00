@@ -4,7 +4,7 @@ import {ChartNoAxesColumnIncreasing,ChartPie} from 'lucide-react';
 import {money,workspaceCurrency,type Event} from '../domain/books';
 import {divideRoundHalfEven,type Currency} from '../domain/accounting/money';
 import {dashboardCharts,type ChartEntry} from '../domain/dashboard-charts';
-import {paymentExpenseGroup,paymentExpenseParts} from '../domain/payment-expenses';
+import {paymentExpenseGroup} from '../domain/payment-expenses';
 import {RecordNavigation} from './record-navigation';
 import {dashboardText} from './dashboard-language';
 import {today} from './forms';
@@ -23,13 +23,16 @@ function ringPath(start:number,end:number){
 function ChartEntries({entries,label,base,urdu,close,paymentBreakdown=false}:{entries:ChartEntry[];label:string;base:Currency;urdu:boolean;close:()=>void;paymentBreakdown?:boolean}){
   const manage=useContext(RecordNavigation),say=(t:string)=>dashboardText(urdu,t);
   const [limit,setLimit]=useState(8);
-  const sorted=[...entries].sort((a,b)=>b.date.localeCompare(a.date)||a.name.localeCompare(b.name));
+  // The payment category has several journal accounts, but is one expense per transaction.
+  const combined=paymentBreakdown?entries.reduce<ChartEntry[]>((rows,entry)=>{
+    const existing=rows.find(row=>row.id===entry.id);
+    if(existing)existing.amount+=entry.amount;else rows.push({...entry,account:''});
+    return rows;
+  },[]):entries;
+  const sorted=[...combined].filter(entry=>entry.amount!==0n).sort((a,b)=>b.date.localeCompare(a.date)||a.name.localeCompare(b.name));
   const sum=entries.reduce((n,e)=>n+e.amount,0n);
   return <section className="insight-entries" aria-label={label}>
     <header><div><strong>{label}</strong><small>{say('Total')} · {money(sum,base)}</small></div><button className="subbutton" onClick={close}>{say('Close')}</button></header>
-    {paymentBreakdown&&<dl className="payment-breakdown">{paymentExpenseParts.map(part=><div key={part.code}>
-      <dt>{say(part.label)}</dt><dd>{money(entries.filter(row=>row.accountCode===part.code).reduce((total,row)=>total+row.amount,0n),base)}</dd>
-    </div>)}</dl>}
     {!sorted.length?<p>{say('No sales recorded in this period.')}</p>:<ul>{sorted.slice(0,limit).map(row=><li key={row.id+':'+row.account}>
       <div>{manage?<button className="entry-title" onClick={()=>manage('manage-record',row.id)}>{row.name}</button>:<b>{row.name}</b>}
       <small>{dateLabel(row.date)}{row.account?' · '+say(row.account):''}</small></div><strong>{money(row.amount,base)}</strong>
