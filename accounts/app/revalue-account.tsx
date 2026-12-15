@@ -2,16 +2,13 @@
 import {useState} from 'react';
 import {asCurrency,balance,cashCode,money,workspaceCurrency,type Event} from '../domain/books';
 import {estimateAccountValue} from '../domain/account-values';
-import {useCompanyBooks} from './company-books';
 import {AmountInput} from './amount-input';
 import {today} from './forms';
 import type {InlineSave} from './record-picker';
 
 export function RevalueAccount({account,events,busy,save,cancel}:{account:Event;events:Event[];busy:boolean;save:InlineSave;cancel:()=>void}){
-  const company=useCompanyBooks(),base=workspaceCurrency(events),currency=asCurrency(account),code=cashCode(account.id);
-  const [date,setDate]=useState(today),[rate,setRate]=useState(()=>{
-    try{const values=JSON.parse(sessionStorage.getItem('presszila-estimate-rates:'+(company?'company:':'test:')+base)??'{}');return typeof values[currency]==='string'?values[currency]:'';}catch{return '';}
-  });
+  const base=workspaceCurrency(events),currency=asCurrency(account),code=cashCode(account.id);
+  const [date,setDate]=useState(today),[rate,setRate]=useState('');
   const latest=events.reduce((last,row)=>row.journal?.some(line=>line.account_id===code)&&row.date>last?row.date:last,account.date);
   const through=events.filter(row=>row.date<=date),native=balance(through,code,currency),book=balance(through,code);
   const target=native===0n?0n:estimateAccountValue(native,currency,base,rate);
