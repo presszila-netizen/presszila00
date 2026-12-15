@@ -7,6 +7,7 @@ import {accents,invoiceAmounts} from '../domain/invoice-math';
 import {invoiceView} from '../domain/invoice-view';
 import {RecordPicker,type InlineSave} from './record-picker';
 import {InvoiceSheet} from './invoice-sheet';
+import {AmountInput} from './amount-input';
 import {today} from './forms';
 
 export function InvoiceEditor({events,draft,busy,save,close,show}:{events:Event[];draft?:Event;busy:boolean;save:InlineSave;close:()=>void;show:(id:string)=>void}){
@@ -18,7 +19,7 @@ export function InvoiceEditor({events,draft,busy,save,close,show}:{events:Event[
   const [confirmed,setConfirmed]=useState(false),[preview,setPreview]=useState<Event|null>(null),[error,setError]=useState('');
   const currency=fields.currency as Currency,change=(key:string,val:string)=>setFields(f=>({...f,[key]:val}));
   const picker=(label:string,entity:string,key:string,required=false)=><RecordPicker label={label} entity={entity} required={required} choices={events.filter(e=>e.kind===entity&&!e.archived).map(e=>({label:e.title,value:e.id}))} value={fields[key]} onChange={v=>change(key,v)} busy={busy} date={fields.date} base={base} save={save}/>;
-  const field=(label:string,key:string,max=200,type='text',required=false)=><label>{label}<input type={type} required={required} maxLength={max} value={fields[key]} onChange={e=>change(key,e.target.value)}/></label>;
+  const field=(label:string,key:string,max=200,type='text',required=false)=><label>{label}{['discount','rate','taxPercent'].includes(key)?<AmountInput required={required} maxLength={max} value={fields[key]} onChange={value=>change(key,value)}/>:<input type={type} required={required} maxLength={max} value={fields[key]} onChange={e=>change(key,e.target.value)}/>}</label>;
   const long=(label:string,key:string,max=1000)=><label>{label}<textarea maxLength={max} rows={2} value={fields[key]} onChange={e=>change(key,e.target.value)}/></label>;
   const update=(key:number,k:string,v:string)=>setItems(old=>old.map(row=>row.key===key?{...row,[k]:v}:row));
   let total='';try{const subtotal=items.reduce((n,r)=>n+BigInt(r.quantity||'0')*parseMinor(r.unit||'0',currency),0n);
@@ -43,7 +44,7 @@ export function InvoiceEditor({events,draft,busy,save,close,show}:{events:Event[
     <fieldset className="lineitems"><legend>What are you invoicing for?</legend>{items.map((r,i)=><div className="inv-line" key={r.key}>
       <label>Item or service<input aria-label={'Item '+(i+1)} maxLength={120} required={!r.description.trim()} value={r.itemName} onChange={e=>update(r.key,'itemName',e.target.value)}/></label>
       <label>Quantity<input type="number" required min={1} max={999} value={r.quantity} onChange={e=>update(r.key,'quantity',e.target.value)}/></label>
-      <label>Price each ({currency})<input inputMode="decimal" required maxLength={22} value={r.unit} onChange={e=>update(r.key,'unit',e.target.value)}/></label>
+      <label>Price each ({currency})<AmountInput required maxLength={22} value={r.unit} onChange={value=>update(r.key,'unit',value)}/></label>
       <label className="wide">Description (optional)<textarea maxLength={350} rows={2} value={r.description} onChange={e=>update(r.key,'description',e.target.value)}/></label>
       {items.length>1&&<button type="button" className="linkbutton" onClick={()=>setItems(items.filter(x=>x.key!==r.key))}>Remove item</button>}</div>)}
       <button type="button" className="subbutton" disabled={items.length>=20} onClick={()=>setItems([...items,{key:Math.max(...items.map(i=>i.key))+1,itemName:'',description:'',quantity:'1',unit:''}])}>+ Add item</button></fieldset>

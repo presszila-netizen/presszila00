@@ -5,7 +5,7 @@ import type {Cell} from './files/table';
 
 const labels: Record<string, string> = {
   invoice: 'Invoice', receipt: 'Payment received', advance: 'Advance received',
-  'apply-advance': 'Advance used on invoice', credit: 'Credit note', refund: 'Advance refunded', sale: 'Sale paid in full',
+  'apply-advance': 'Advance used on invoice', credit: 'Credit note', refund: 'Advance refunded', sale: 'Sale paid in full', 'sale-refund':'Sale refunded',
 };
 
 type Movement = {id: string; date: string; description: string; receivable: bigint; advance: bigint};
@@ -31,7 +31,7 @@ export function clientLedger(events: Event[], clientId: string, from: string, to
     const invoice = kind === 'invoice' ? original : index.get(original.target ?? '');
     const label = (reversed ? 'Reversal · ' : '') + (labels[kind] ?? original.title);
     const description = [label, invoice?.number, original.title !== label && ['invoice','sale'].includes(kind) ? original.title : '',
-      kind === 'invoice' ? '' : original.reference, ['apply-advance','sale'].includes(kind) && original.amount && original.currency
+      kind === 'invoice' ? '' : original.reference, ['apply-advance','sale','sale-refund'].includes(kind) && original.amount && original.currency
         ? money(original.amount, original.currency) : ''].filter(Boolean).join(' · ');
     // Both control accounts use the client's document currency, even if cash was received in another currency.
     const byCurrency = new Map<Currency, {receivable: bigint; advance: bigint}>();
@@ -44,7 +44,7 @@ export function clientLedger(events: Event[], clientId: string, from: string, to
       byCurrency.set(line.currency, parts);
     }
     // An immediately paid sale is part of the history and has no outstanding balance.
-    if (kind === 'sale' && original.currency && !byCurrency.size) byCurrency.set(original.currency, {receivable: 0n, advance: 0n});
+    if (['sale','sale-refund'].includes(kind) && original.currency && !byCurrency.size) byCurrency.set(original.currency, {receivable: 0n, advance: 0n});
     for (const [currency, parts] of byCurrency) {
       const list = groups.get(currency) ?? [];
       list.push({id: e.id, date: e.date, description, ...parts});

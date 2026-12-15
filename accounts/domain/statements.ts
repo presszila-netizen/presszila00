@@ -1,7 +1,8 @@
 import {accountKind,accountName,workspaceCurrency,type Event} from './books';
 import {add,cashResults,combine,decimal,signed,type Figures,type ReportResult,type Style} from './report-data';
-import {divideRoundHalfEven,formatMinor} from './accounting/money';
+import {divideRoundHalfEven,formatMinor,groupDecimal} from './accounting/money';
 import type {Columns,ReportOptions} from './report-catalog';
+import {isPaymentExpense,paymentExpenseLabel} from './payment-expenses';
 
 type Period={label:string;from:string;to:string};
 const monthLabel=new Intl.DateTimeFormat('en',{month:'short',year:'numeric',timeZone:'UTC'});
@@ -38,7 +39,7 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
         if(flow){
           if(code.startsWith('cash/')){add(m,'closing',n,e.id);if(before)add(m,'opening',n,e.id);}
           if(before)continue;
-          if(k==='Income'||k==='Expense'){add(m,'profit',-n,e.id);if(e.kind==='transfer'&&['fx-gain','fx-loss'].includes(code)){add(m,'excludeFX',n,e.id);add(m,'fx',-n,e.id);}}
+          if(k==='Income'||k==='Expense'){add(m,'profit',-n,e.id);if((e.kind==='transfer'||l.valuation_only)&&['fx-gain','fx-loss'].includes(code)){add(m,'excludeFX',n,e.id);add(m,'fx',-n,e.id);}}
           else if(code==='ar'||k==='Liability')add(m,code.startsWith('partner-payable/')?'partner-payable':code,-n,e.id);
           else if(k==='Equity')add(m,code==='opening-equity'?'introduced':code.startsWith('capital/')?'capital':'drawings',-n,e.id);
         }else if(k==='Income'||k==='Expense'){
@@ -55,7 +56,7 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
   function row(label:string,positive:string[],style:Style='detail',negative:string[]=[]){
     if(!o.totals&&style==='subtotal')return;
     const values=columns.map(m=>{const a=combine(m,positive),b=combine(m,negative),n=a.n-b.n,den=combine(m,sales).n;
-      const cell=pct?(den?formatMinor(divideRoundHalfEven(n*10000n*(den<0n?-1n:1n),den<0n?-den:den),'USD')+'%':'—'):decimal(n,base);
+      const cell=pct?(den?groupDecimal(formatMinor(divideRoundHalfEven(n*10000n*(den<0n?-1n:1n),den<0n?-den:den),'USD'))+'%':'—'):decimal(n,base);
       return {cell,ids:[...new Set([...a.ids,...b.ids,...(pct?combine(m,sales).ids:[])])]};});
     t.rows.push([label,...values.map(v=>v.cell)]);t.styles.push(style);t.sources.push([[],...values.map(v=>v.ids)]);
   }
@@ -63,10 +64,10 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
   if(flow){
     const operations=['profit','ar','ap','advances','tax-payable','partner-payable','excludeFX'];
     section('Operating activities');row('Net income',['profit']);row('Change in client receivables',['ar']);row('Change in supplier payables',['ap']);row('Change in client advances',['advances']);row('Change in tax and partner payables',['tax-payable','partner-payable']);
-    if(keys.includes('excludeFX'))row('Remove exchange effects on transfers',['excludeFX']);
+    if(keys.includes('excludeFX'))row('Remove exchange effects on cash',['excludeFX']);
     row('Cash from operating activities',operations,'subtotal');section('Investing activities');row('Cash from investing activities',[],'subtotal');
     section('Financing activities');row('Partner contributions',['capital']);row('Partner drawings',['drawings']);row('Cash from financing activities',['capital','drawings'],'subtotal');
-    section('Cash reconciliation');row('Opening cash',['opening']);row('Opening balances recorded',['introduced']);row('Exchange effects on transfers',['fx']);
+    section('Cash reconciliation');row('Opening cash',['opening']);row('Opening balances recorded',['introduced']);row('Exchange effects on cash',['fx']);
     row('Net change in cash',[...operations,'introduced','fx','capital','drawings'],'total');row('Closing cash',['closing'],'total');
   }else if(balanceSheet){
     const assets=keys.filter(k=>accountKind(k)==='Asset'),debts=keys.filter(k=>accountKind(k)==='Liability'),eq=keys.filter(k=>accountKind(k)==='Equity');
@@ -74,8 +75,12 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
     section('Equity');accounts(eq);row('Accumulated earnings',[...income,...expenses]);row('Total equity',[...eq,...income,...expenses],'subtotal');
     row('Total liabilities and equity',[...debts,...eq,...income,...expenses],'total');
   }else{
-    section('Sales');accounts(sales);row('Net sales',sales,'subtotal');section('Expenses');accounts(expenses.filter(k=>k!=='fx-loss'));row('Total operating expenses',expenses.filter(k=>k!=='fx-loss'),'subtotal');
-    row('Operating income',sales,'subtotal',expenses.filter(k=>k!=='fx-loss'));
+    const operatingExpenses=expenses.filter(k=>k!=='fx-loss'),paymentExpenses=operatingExpenses.filter(isPaymentExpense);
+    section('Sales');accounts(sales);row('Net sales',sales,'subtotal');
+    section('Expenses');accounts(operatingExpenses.filter(k=>!isPaymentExpense(k)));
+    if(paymentExpenses.length)row(paymentExpenseLabel(all),paymentExpenses);
+    row('Total operating expenses',operatingExpenses,'subtotal');
+    row('Operating income',sales,'subtotal',operatingExpenses);
     if(keys.includes('fx-gain')||keys.includes('fx-loss')){section('Exchange differences');accounts(['fx-gain','fx-loss'].filter(k=>keys.includes(k)));}
     row('Net income',income,'total',expenses);
     if(cash){section('Reconciliation to accrual profit');row('Accrual net income',['accrual-profit']);row('Payment timing difference',income,'detail',[...expenses,'accrual-profit']);}

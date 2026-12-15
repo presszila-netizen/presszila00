@@ -1,23 +1,52 @@
-import {accountKind,accountName,asCurrency,balance,cashCode,financials,openAmount,workspaceCurrency,type Event} from './books';
+import {accountKind,accountName,asCurrency,balance,cashCode,categoryLabel,financials,openAmount,workspaceCurrency,type Event} from './books';
 import {formatMinor,type Currency} from './accounting/money';
 import type {Cell,ReportTable} from './files/table';
+import {paymentExpenseCategoryKey,paymentExpenseLabel} from './payment-expenses';
 const cell=(n:string|bigint,c:Currency):Cell=>({decimal:formatMinor(BigInt(n),c)});
-export const saleKinds=['sale','invoice','receipt','advance','apply-advance','credit','refund'];
+export const saleKinds=['sale','sale-refund','invoice','receipt','advance','apply-advance','credit','refund'];
 export const expenseKinds=['expense','bill','bill-payment','partner-expense'];
-const typeLabels:Record<string,string>={sale:'Paid sale',invoice:'Invoice issued',receipt:'Invoice payment',advance:'Client advance','apply-advance':'Advance used',credit:'Invoice credit',refund:'Refund',expense:'Paid expense',bill:'Supplier bill','bill-payment':'Bill payment','partner-expense':'Partner-paid expense'};
+const typeLabels:Record<string,string>={sale:'Paid sale','sale-refund':'Sale refund',invoice:'Invoice issued',receipt:'Invoice payment',advance:'Client advance','apply-advance':'Advance used',credit:'Invoice credit',refund:'Refund',expense:'Paid expense',bill:'Supplier bill','bill-payment':'Bill payment','partner-expense':'Partner-paid expense','payment-deduction':'Payment deduction','cash-revaluation':'Exchange adjustment'};
 export const typeLabel=(kind:string)=>typeLabels[kind]??kind;
+export function paymentDeductions(all:Event[],events:Event[]){
+  return events.filter(e=>['sale','receipt','advance','transfer'].includes(e.kind)).flatMap(e=>{
+    const account=all.find(a=>a.kind==='account'&&a.id===e.account);
+    const currency=e.kind==='sale'?asCurrency(e):account?asCurrency(account):asCurrency(e);
+    return ([['Payment fee',e.fee],['Payment tax',e.paymentTax],['Other payment charges',e.additionalCharges]] as const)
+      .filter(([,amount])=>amount&&BigInt(amount)>0n)
+      .map(([label,amount])=>({event:e,label,amount:BigInt(amount!),currency}));
+  });
+}
+// Display deductions alongside expenses without creating another accounting entry.
+// Each derived row opens the original payment (or the whole split deposit).
+export function expenseHistoryRecords(all:Event[],events:Event[]=all):Event[]{
+  const parts=new Map<string,{amount:bigint;currency:Currency}>();
+  for(const item of paymentDeductions(all,events)){
+    const old=parts.get(item.event.id);
+    parts.set(item.event.id,{amount:(old?.amount??0n)+item.amount,currency:item.currency});
+  }
+  return events.flatMap(e=>{
+    if(expenseKinds.includes(e.kind))return [e];
+    const deduction=parts.get(e.id);if(!deduction)return [];
+    return [{...e,id:'@deduction/'+e.id,kind:'payment-deduction',originalKind:e.kind,
+      title:paymentExpenseLabel(all)+' · '+e.title,category:paymentExpenseCategoryKey,
+      currency:deduction.currency,amount:String(deduction.amount),target:e.parentDeposit??e.id,
+      journal:undefined,splits:undefined,parentDeposit:undefined}];
+  });
+}
 export function matchesRecord(all:Event[],e:Event,query:string) {
   const names=[e.party,e.campaign,e.billTo,e.account,e.target].filter(Boolean).map(id=>all.find(r=>r.id===id)?.title);
-  return [e.title,e.number,e.reference,e.category,e.notes,e.tags?.join(' '),e.splits?.map(x=>x.category).join(' '),...names,e.taxReview?'1099':'',e.date,typeLabel(e.kind)]
+  const category=e.category?categoryLabel(all,e.kind==='sale',e.category):'';
+  const splits=e.splits?.map(x=>categoryLabel(all,e.kind==='sale',x.category)).join(' ');
+  return [e.title,e.number,e.reference,e.category,category,e.notes,e.tags?.join(' '),splits,...names,e.taxReview?'1099':'',e.date,typeLabel(e.kind)]
     .filter(Boolean).join(' ').toLowerCase().includes(query.trim().toLowerCase());
 }
 export function registerTable(all:Event[],rows:Event[],title:string,range:string):ReportTable{
-  const result:ReportTable={title,context:range+' · Test books · Amounts in original currency',headings:['Date','Type','Name or number','Client or supplier','Category','Currency','Amount'],rows:[]};
+  const result:ReportTable={title,context:range+' · '+(all[0]?.companyBooks?'Company books':'Test books')+' · Amounts in original currency',headings:['Date','Type','Name or number','Client or supplier','Category','Currency','Amount'],rows:[]};
   const totals=new Map<string,{kind:string;c:Currency;n:bigint}>();
   for(const e of rows){
     const c=asCurrency(e),key=e.kind+'-'+c,tally=totals.get(key)??{kind:e.kind,c,n:0n};
     tally.n+=BigInt(e.amount!);totals.set(key,tally);
-    const category=e.splits?.map(x=>x.category).join(', ')??e.category??'';
+    const category=e.splits?.map(x=>['sale','expense','bill'].includes(e.kind)?categoryLabel(all,e.kind==='sale',x.category):x.category).join(', ')??(e.category?categoryLabel(all,e.kind==='sale',e.category):'');
     result.rows.push([e.date,typeLabel(e.kind),e.number??e.title,all.find(r=>r.id===e.party)?.title??'',category,c,cell(e.amount!,c)]);
   }
   for(const {kind,c,n} of totals.values())result.rows.push(['',typeLabel(kind),'Subtotal','','',c,cell(n,c)]);
@@ -50,7 +79,7 @@ export function tableFor(all:Event[],name:string,from:string,to:string):ReportTa
     t.headings=['Date','Source','Description','Account name','Debit ('+base+')','Credit ('+base+')'];
     for(const e of period)for(const l of e.journal??[]){
       if(name==='Cash movements'&&!l.account_id.startsWith('cash/'))continue;
-      t.rows.push([e.date,e.number??e.kind,e.title,accountName(all,l.account_id),fmt(l.side==='debit'?BigInt(l.functional_minor):0n),fmt(l.side==='credit'?BigInt(l.functional_minor):0n)]);
+      t.rows.push([e.date,e.number??e.kind,e.title+(l.valuation_only?' · book value adjustment':''),accountName(all,l.account_id),fmt(l.side==='debit'?BigInt(l.functional_minor):0n),fmt(l.side==='credit'?BigInt(l.functional_minor):0n)]);
     }
   }else if(name==='Account balances'){
     t.headings=['Account name','Currency','Original balance','Carrying amount ('+base+')'];
@@ -65,7 +94,7 @@ export function tableFor(all:Event[],name:string,from:string,to:string):ReportTa
     for(const [c,n] of totals)t.rows.push(['Total','','','',c,cell(n,c)]);
   }else if(name==='Sales register'||name==='Expense register'){
     const kinds=name==='Sales register'?saleKinds:expenseKinds;
-    return registerTable(all,period.filter(e=>kinds.includes(e.kind)),name,from+' to '+to);
+    return registerTable(all,name==='Expense register'?expenseHistoryRecords(all,period):period.filter(e=>kinds.includes(e.kind)),name,from+' to '+to);
   }else if(name==='Campaign profitability'){
     t.headings=['Campaign','Earned revenue','Costs and fees','Profit ('+base+')'];
     for(const c of through.filter(e=>e.kind==='campaign')){
