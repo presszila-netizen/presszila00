@@ -5,7 +5,7 @@ import {paymentExpenseLabel} from './payment-expenses';
 const cell=(n:string|bigint,c:Currency):Cell=>({decimal:formatMinor(BigInt(n),c)});
 export const saleKinds=['sale','sale-refund','invoice','receipt','advance','apply-advance','credit','refund'];
 export const expenseKinds=['expense','bill','bill-payment','partner-expense'];
-const typeLabels:Record<string,string>={sale:'Paid sale','sale-refund':'Sale refund',invoice:'Invoice issued',receipt:'Invoice payment',advance:'Client advance','apply-advance':'Advance used',credit:'Invoice credit',refund:'Refund',expense:'Paid expense',bill:'Supplier bill','bill-payment':'Bill payment','partner-expense':'Partner-paid expense'};
+const typeLabels:Record<string,string>={sale:'Paid sale','sale-refund':'Sale refund',invoice:'Invoice issued',receipt:'Invoice payment',advance:'Client advance','apply-advance':'Advance used',credit:'Invoice credit',refund:'Refund',expense:'Paid expense',bill:'Supplier bill','bill-payment':'Bill payment','partner-expense':'Partner-paid expense','cash-revaluation':'Exchange adjustment'};
 export const typeLabel=(kind:string)=>typeLabels[kind]??kind;
 export function paymentDeductions(all:Event[],events:Event[]){
   return events.filter(e=>['sale','receipt','advance'].includes(e.kind)).flatMap(e=>{
@@ -65,7 +65,7 @@ export function tableFor(all:Event[],name:string,from:string,to:string):ReportTa
     t.headings=['Date','Source','Description','Account name','Debit ('+base+')','Credit ('+base+')'];
     for(const e of period)for(const l of e.journal??[]){
       if(name==='Cash movements'&&!l.account_id.startsWith('cash/'))continue;
-      t.rows.push([e.date,e.number??e.kind,e.title,accountName(all,l.account_id),fmt(l.side==='debit'?BigInt(l.functional_minor):0n),fmt(l.side==='credit'?BigInt(l.functional_minor):0n)]);
+      t.rows.push([e.date,e.number??e.kind,e.title+(l.valuation_only?' · book value adjustment':''),accountName(all,l.account_id),fmt(l.side==='debit'?BigInt(l.functional_minor):0n),fmt(l.side==='credit'?BigInt(l.functional_minor):0n)]);
     }
   }else if(name==='Account balances'){
     t.headings=['Account name','Currency','Original balance','Carrying amount ('+base+')'];

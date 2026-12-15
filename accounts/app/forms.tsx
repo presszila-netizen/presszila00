@@ -4,7 +4,7 @@ import {isAudit} from '../domain/record-changes';
 import {useState,type FormEvent} from 'react';
 import {RecordPicker,type InlineSave} from './record-picker';
 import {convertMinor,parseMinor,formatMinor} from '../domain/accounting/money';
-import {activeDraft,asCurrency,campaigns,categoryOptions,currencies,money,openAmount,refundableSaleAmount,workspaceCurrency,type Event,type Fields} from '../domain/books';
+import {activeDraft,asCurrency,balance,cashCode,campaigns,categoryOptions,currencies,money,openAmount,refundableSaleAmount,workspaceCurrency,type Event,type Fields} from '../domain/books';
 import {paymentExpenseCode} from '../domain/payment-expenses';
 import {AmountInput} from './amount-input';
 
@@ -68,7 +68,11 @@ function fieldList(kind:string,events:Event[],v:Record<string,string|boolean>,co
   if(kind==='bill-payment')return [pick('target','Open bill',open('bill')),acc(),amt('amount','Amount paid'),...rate(a?.currency),evidence(),d];
   if(kind==='transfer'){
     const dest=which('destination'),same=!!a&&!!dest&&a.currency===dest.currency;
-    const sourceRates=rate(a?.currency).map(field=>same?{...field,hint:'Both accounts stay in '+a!.currency+'. This rate records the value in '+c+' for reports.'}:field);
+    let carriesBook=false;
+    if(same&&a){try{const amount=parseMinor(String(v.amount||'0'),asCurrency(a)),fee=parseMinor(String(v.fee||'0'),asCurrency(a));
+      const through=events.filter(e=>e.date<=String(v.date));carriesBook=amount>0n&&fee===0n&&balance(through,cashCode(a.id),asCurrency(a))>=amount&&balance(through,cashCode(a.id))>0n;
+    }catch{/* Wait for a valid transfer amount. */}}
+    const sourceRates=same&&carriesBook?[]:rate(a?.currency).map(field=>same?{...field,hint:'Enter the rate if there is a fee or the transfer is more than the available balance.'}:field);
     return [pick('account','From account',list('account'),false,'account'),pick('destination','To account',list('account'),false,'account'),
       amt('amount','Amount sent before fees ('+(a?.currency??c)+')'),{...amt('received','Actual amount received ('+(dest?.currency??c)+')'),...(same?{hint:'The same amount is received when both accounts use the same currency.'}:{})},amt('fee','Actual source fee',true),
       ...sourceRates,...(a?.currency!==dest?.currency?rate(dest?.currency,'destinationRate'):[]),evidence(),d];
@@ -131,6 +135,7 @@ export function EntryForm({kind,events,busy,onSave,onCancel,initialTarget='',ini
     if(kind==='payment-expense-name')values.date=now;
     if(invoice)values.items=lines;void onSave(kind,values);}
   return <form id={formId} onSubmit={submit} className="entry-form">
+    {sameTransferCurrency&&<p>Both accounts use {asCurrency(receiving!)}. With enough balance and no fee, the existing book value follows the money and no new exchange rate is needed.</p>}
     {kind==='sale-refund'&&<p>Record money already returned to a client. The original payment fee, tax and other deductions stay recorded as expenses.</p>}
     {refundSale&&<p>Available to refund: <strong>{money(refundableSaleAmount(events,refundSale),asCurrency(refundSale))}</strong></p>}
     <div className="fields">{fields.map(f=>f.entity?<RecordPicker key={f.key} label={f.label} choices={f.choices??[]} entity={f.entity} value={String(v[f.key]??'')} required={!f.optional} busy={busy} date={String(v.date)} base={base} save={onSave} onChange={val=>change(f.key,val)}/>:<label key={f.key} className={f.kind==='long'||f.kind==='check'?'wide':''}>

@@ -39,7 +39,7 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
         if(flow){
           if(code.startsWith('cash/')){add(m,'closing',n,e.id);if(before)add(m,'opening',n,e.id);}
           if(before)continue;
-          if(k==='Income'||k==='Expense'){add(m,'profit',-n,e.id);if(e.kind==='transfer'&&['fx-gain','fx-loss'].includes(code)){add(m,'excludeFX',n,e.id);add(m,'fx',-n,e.id);}}
+          if(k==='Income'||k==='Expense'){add(m,'profit',-n,e.id);if((e.kind==='transfer'||l.valuation_only)&&['fx-gain','fx-loss'].includes(code)){add(m,'excludeFX',n,e.id);add(m,'fx',-n,e.id);}}
           else if(code==='ar'||k==='Liability')add(m,code.startsWith('partner-payable/')?'partner-payable':code,-n,e.id);
           else if(k==='Equity')add(m,code==='opening-equity'?'introduced':code.startsWith('capital/')?'capital':'drawings',-n,e.id);
         }else if(k==='Income'||k==='Expense'){
@@ -64,10 +64,10 @@ export function statement(all:Event[],selected:Event[],name:string,o:ReportOptio
   if(flow){
     const operations=['profit','ar','ap','advances','tax-payable','partner-payable','excludeFX'];
     section('Operating activities');row('Net income',['profit']);row('Change in client receivables',['ar']);row('Change in supplier payables',['ap']);row('Change in client advances',['advances']);row('Change in tax and partner payables',['tax-payable','partner-payable']);
-    if(keys.includes('excludeFX'))row('Remove exchange effects on transfers',['excludeFX']);
+    if(keys.includes('excludeFX'))row('Remove exchange effects on cash',['excludeFX']);
     row('Cash from operating activities',operations,'subtotal');section('Investing activities');row('Cash from investing activities',[],'subtotal');
     section('Financing activities');row('Partner contributions',['capital']);row('Partner drawings',['drawings']);row('Cash from financing activities',['capital','drawings'],'subtotal');
-    section('Cash reconciliation');row('Opening cash',['opening']);row('Opening balances recorded',['introduced']);row('Exchange effects on transfers',['fx']);
+    section('Cash reconciliation');row('Opening cash',['opening']);row('Opening balances recorded',['introduced']);row('Exchange effects on cash',['fx']);
     row('Net change in cash',[...operations,'introduced','fx','capital','drawings'],'total');row('Closing cash',['closing'],'total');
   }else if(balanceSheet){
     const assets=keys.filter(k=>accountKind(k)==='Asset'),debts=keys.filter(k=>accountKind(k)==='Liability'),eq=keys.filter(k=>accountKind(k)==='Equity');

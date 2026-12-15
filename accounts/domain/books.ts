@@ -70,9 +70,11 @@ function scaleRate(n:bigint,d:bigint){const x=divideRoundHalfEven(n*10n**18n,d);
 function value(n:bigint,c:Currency,base:Currency,date:string,quote:string):ValuedAmount{
   if(c===base)return {amountMinor:n,functionalMinor:n,currency:c,rate:'1',rateDate:date,rateSource:'Functional currency'};
   if(!quote)return fail('Enter original currency units per one '+base+'.');
-  let rate;try{rate=parseRate(quote);}catch{return fail('Enter a positive transaction exchange rate.');}
+  try{parseRate(quote);}catch{return fail('Enter a positive transaction exchange rate.');}
   const translated=convertMinorInverse(n,c,base,quote);
-  return {amountMinor:n,functionalMinor:translated,currency:c,rate:scaleRate(rate.denominator,rate.numerator),rateDate:date,rateSource:'Manual: '+quote+' '+c+' per '+base};
+  // The rounded book amount may land exactly on a half-cent. Store its effective
+  // rate so journal validation reproduces that amount; keep the supplied quote separately.
+  return {amountMinor:n,functionalMinor:translated,currency:c,rate:translated?scaleRate(translated,n):'0.000000000000000001',rateDate:date,rateSource:'Manual: '+quote+' '+c+' per '+base};
 }
 export function balance(events:Event[],id:string,original?:Currency){
   return events.reduce((sum,e)=>sum+(e.journal??[]).reduce((n,l)=>l.account_id!==id||(original&&l.currency!==original)?n:n+(l.side==='debit'?1n:-1n)*BigInt(original?l.amount_minor:l.functional_minor),0n),0n);
@@ -119,6 +121,92 @@ function balanceFx(lines:PostingLine[],base:Currency,date:string){
   if(debit!==0n)lines.push(entry(debit>0n?'fx-gain':'fx-loss',debit>0n?'credit':'debit',value(debit>0n?debit:-debit,base,base,date,'')));
   return lines;
 }
+/** Value-only entries use the reporting currency and never change a foreign account's cash balance. */
+function valueAdjustment(code:string,signed:bigint,base:Currency,date:string,reason:string):PostingLine{
+  const v=value(signed<0n?-signed:signed,base,base,date,'');
+  v.rateSource=reason;
+  return {...entry(code,signed>0n?'debit':'credit',v,'Book value only; no account-currency money moved'),valuation_only:true};
+}
+/** Use the existing average book value when money leaves a foreign account or settles an overdraft. */
+function carryForeignCash(events:Event[],event:Event,lines:PostingLine[],base:Currency,date:string){
+  const source=events.find(row=>row.kind==='account'&&row.id===event.account),destination=events.find(row=>row.kind==='account'&&row.id===event.destination);
+  const sameTransfer=event.kind==='transfer'&&source&&destination&&asCurrency(source)===asCurrency(destination);
+  const through=events.filter(row=>row.date<=date),states=new Map<string,{native:bigint;book:bigint}>();
+  for(const line of [...lines]){
+    if(!line.account_id.startsWith('cash/')||line.valuation_only)continue;
+    if(sameTransfer&&line.account_id===cashCode(source.id))continue;
+    const account=events.find(row=>row.kind==='account'&&cashCode(row.id)===line.account_id);
+    if(!account||asCurrency(account)===base||line.currency!==asCurrency(account))continue;
+    const code=line.account_id,c=asCurrency(account),state=states.get(code)??{native:balance(through,code,c),book:balance(through,code)};
+    const sign=line.side==='debit'?1n:-1n,amount=BigInt(line.amount_minor);
+    // A same-currency transfer may already carry a different value into the destination.
+    const transferValue=sameTransfer&&line.account_id===cashCode(destination.id)?lines.filter(other=>other.account_id===line.account_id&&other.valuation_only)
+      .reduce((sum,other)=>sum+(other.side==='debit'?1n:-1n)*BigInt(other.functional_minor),0n):0n;
+    const spot=BigInt(line.functional_minor)+sign*transferValue;
+    let change=0n;
+    if(state.native!==0n&&state.native*sign<0n&&state.native*state.book>=0n){
+      const available=state.native<0n?-state.native:state.native,book=state.book<0n?-state.book:state.book,covered=available<amount?available:amount;
+      const carrying=divideRoundHalfEven(book*covered,available),coveredSpot=divideRoundHalfEven(spot*covered,amount);
+      change=sign*(carrying-coveredSpot);
+      if(change){
+        const reason='Exchange difference when foreign cash was used';
+        lines.push(valueAdjustment(code,change,base,date,reason));
+        lines.push(valueAdjustment(change>0n?'fx-gain':'fx-loss',-change,base,date,reason));
+      }
+    }
+    states.set(code,{native:state.native+sign*amount,book:state.book+sign*spot+change});
+  }
+}
+/** A transfer between accounts in the same foreign currency carries the source account's book value. */
+function carrySameCurrencyTransfer(events:Event[],event:Event,lines:PostingLine[],base:Currency,date:string){
+  if(event.kind!=='transfer'||!event.account||!event.destination)return;
+  const source=events.find(row=>row.kind==='account'&&row.id===event.account),destination=events.find(row=>row.kind==='account'&&row.id===event.destination);
+  if(!source||!destination||asCurrency(source)===base||asCurrency(source)!==asCurrency(destination))return;
+  const through=events.filter(row=>row.date<=date),code=cashCode(source.id),available=balance(through,code,asCurrency(source)),book=balance(through,code);
+  const out=lines.find(line=>line.account_id===code&&!line.valuation_only&&line.side==='credit');
+  const into=lines.find(line=>line.account_id===cashCode(destination.id)&&!line.valuation_only&&line.side==='debit');
+  if(!out||!into||available<=0n||book<0n)return;
+  const total=BigInt(out.amount_minor),principal=BigInt(into.amount_minor),covered=available<total?available:total;
+  const spot=BigInt(out.functional_minor),coveredSpot=divideRoundHalfEven(spot*covered,total);
+  const carried=divideRoundHalfEven(book*covered,available)+spot-coveredSpot;
+  const transferred=divideRoundHalfEven(carried*principal,total);
+  const sourceChange=spot-carried,destinationChange=transferred-BigInt(into.functional_minor);
+  if(sourceChange)lines.push(valueAdjustment(code,sourceChange,base,date,'Source book value carried with a same-currency transfer'));
+  if(destinationChange)lines.push(valueAdjustment(cashCode(destination.id),destinationChange,base,date,'Book value carried with a same-currency transfer'));
+  const difference=-(sourceChange+destinationChange);
+  if(difference)lines.push(valueAdjustment(difference>0n?'fx-loss':'fx-gain',difference,base,date,'Exchange difference on the transfer fee'));
+}
+function addClosingCashAdjustments(events:Event[],event:Event,lines:PostingLine[],base:Currency,date:string){
+  const through=events.filter(row=>row.date<=date);
+  const ids=[...new Set(lines.filter(line=>line.account_id.startsWith('cash/')&&!line.valuation_only).map(line=>line.account_id.slice(5)))];
+  // For a same-currency transfer, carry the source value to its destination before checking either account.
+  if(event.kind==='transfer'&&event.account)ids.sort((a,b)=>(a===event.account?0:1)-(b===event.account?0:1));
+  const signed=(line:PostingLine)=>BigInt(line.functional_minor)*(line.side==='debit'?1n:-1n);
+  for(const id of ids){
+    const account=events.find(row=>row.kind==='account'&&row.id===id);
+    if(!account||asCurrency(account)===base)continue;
+    const code=cashCode(id),c=asCurrency(account),before=balance(through,code,c);
+    const native=before+lines.filter(line=>line.account_id===code&&line.currency===c&&!line.valuation_only)
+      .reduce((sum,line)=>sum+BigInt(line.amount_minor)*(line.side==='debit'?1n:-1n),0n);
+    if(before===0n||native!==0n)continue;
+    const remaining=balance(through,code)+lines.filter(line=>line.account_id===code).reduce((sum,line)=>sum+signed(line),0n);
+    if(!remaining)continue;
+    const reason='Exchange difference when the '+c+' account balance reached zero';
+    lines.push(valueAdjustment(code,-remaining,base,date,reason));
+    let exchange=remaining;
+    const destination=event.kind==='transfer'&&event.account===id?events.find(row=>row.kind==='account'&&row.id===event.destination):undefined;
+    if(destination&&asCurrency(destination)===c){
+      const amount=BigInt(event.amount??'0'),fee=BigInt(event.fee??'0');
+      if(amount>0n&&amount+fee>0n){
+        const carried=divideRoundHalfEven(remaining*amount,amount+fee);
+        if(carried)lines.push(valueAdjustment(cashCode(destination.id),carried,base,date,'Book value carried with a same-currency transfer'));
+        exchange-=carried;
+      }
+    }
+    if(exchange)lines.push(valueAdjustment(exchange>0n?'fx-loss':'fx-gain',exchange,base,date,reason));
+  }
+  return lines;
+}
 function invoiceItems(raw:unknown,c:Currency){
   if(!Array.isArray(raw)||raw.length<1||raw.length>20)return fail('Enter one to twenty invoice lines.');
   let total=0n;
@@ -157,6 +245,9 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
   const posted=(e:Event,lines:PostingLine[])=>{
     const lock=events.findLast(row=>row.kind==='period-lock')?.due;
     if(lock&&date<=lock)return fail('This posting period is locked.');
+    carrySameCurrencyTransfer(events,e,lines,base,date);
+    carryForeignCash(events,e,lines,base,date);
+    addClosingCashAdjustments(events,e,lines,base,date);
     validateJournal({companyId:'private-test-workspace',actorId:'signed-in-operator',sourceType:e.kind,sourceId:id,idempotencyKey:id,postingDate:date,description:e.title,lines});
     return [{...e,journal:lines}];
   };
@@ -175,6 +266,23 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
   }
   if(!events.length)return fail('Create your test books first.');
   if(events.some(e=>e.id===id||(e.kind==='record-delete'&&e.target===id)))return fail('This record identifier is already in use.');
+  if(kind==='cash-revaluation'){
+    const a=account(),c=asCurrency(a),code=cashCode(a.id);
+    if(c===base)return fail('Choose an account in a different currency from the reporting currency.');
+    if(events.some(row=>row.date>date&&row.journal?.some(line=>line.account_id===code)))return fail('Choose a date on or after this account’s latest movement.');
+    const through=events.filter(row=>row.date<=date),native=balance(through,code,c),book=balance(through,code);
+    const quote=note('rate',45);
+    let target=0n;
+    if(native!==0n){
+      try{target=convertMinorInverse(native,c,base,quote);}catch{return fail('Enter a positive exchange rate.');}
+    }
+    const change=target-book;
+    if(!change)return fail('The book value already matches this rate.');
+    const reason=native===0n?'Exchange adjustment for a zero account balance':'Exchange adjustment at '+quote+' '+c+' per '+base;
+    return posted(stamp({kind,title:'Exchange adjustment · '+a.title,account:a.id,currency:base,amount:String(change<0n?-change:change),reference:reason}),[
+      valueAdjustment(code,change,base,date,reason),valueAdjustment(change>0n?'fx-gain':'fx-loss',-change,base,date,reason),
+    ]);
+  }
   if(kind==='payment-expense-name'){
     const title=str(f,'title',80);
     if(title.includes('/')||categoryOptions(events,false,true).some(category=>category.value.toLowerCase()===title.toLowerCase())||
@@ -540,9 +648,18 @@ export function prepare(events:Event[],kind:string,f:Fields,id:string):Event[]{
     const source=account(),dest=account('destination');if(source.id===dest.id)return fail('Choose two different accounts.');
     const sc=asCurrency(source),dc=asCurrency(dest),n=minor(str(f,'amount',22),sc),fee=minor(note('fee')||'0',sc,true);
     const actual=minor(str(f,'received',22),dc);if(sc===dc&&n!==actual)return fail('The two transfer amounts must match for the same currency.');
-    const sourceQuote=note('rate'),destQuote=sc===dc?sourceQuote:note('destinationRate');
+    let sourceQuote=note('rate'),derived=false;
+    if(sc===dc&&sc!==base&&!sourceQuote){
+      const through=events.filter(row=>row.date<=date),available=balance(through,cashCode(source.id),sc),book=balance(through,cashCode(source.id));
+      if(fee||available<n||book<=0n)return fail('Enter an exchange rate when a fee is charged or the account balance does not cover this transfer.');
+      sourceQuote=scaleRate(available,book);derived=true;
+      try{parseRate(sourceQuote);}catch{return fail('Enter a valid exchange rate for this transfer.');}
+    }
+    const destQuote=sc===dc?sourceQuote:note('destinationRate');
+    const sourceValue=value(n+fee,sc,base,date,sourceQuote),destValue=value(actual,dc,base,date,destQuote);
+    if(derived){sourceValue.rateSource='Derived from the source account book value';destValue.rateSource=sourceValue.rateSource;}
     const lines=transferBetweenAccounts({source:cashCode(source.id),destination:cashCode(dest.id),fees:'fees',...fxAccounts},
-      {source:value(n+fee,sc,base,date,sourceQuote),destination:value(actual,dc,base,date,destQuote),fee:fee?value(fee,sc,base,date,sourceQuote):undefined},base,date);
+      {source:sourceValue,destination:destValue,fee:fee?value(fee,sc,base,date,sourceQuote):undefined},base,date);
     return posted(stamp({kind,title:'Account transfer',account:source.id,destination:dest.id,currency:sc,amount:String(n),fee:String(fee),reference:str(f,'reference',260)}),lines);
   }
   if(['opening','contribution','drawings','partner-expense','reimbursement'].includes(kind)){

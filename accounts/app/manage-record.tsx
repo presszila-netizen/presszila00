@@ -1,12 +1,13 @@
 'use client';
 import {useState} from 'react';
-import {activeDraft,asCurrency,balance,cashCode,categoryOptions,currencies,money,openAmount,refundableSaleAmount,type Event} from '../domain/books';
+import {activeDraft,asCurrency,balance,cashCode,categoryOptions,currencies,money,openAmount,refundableSaleAmount,workspaceCurrency,type Event} from '../domain/books';
 import {canManage,changeStamp,directoryKinds,editableRows,editValues,isAudit,references} from '../domain/record-changes';
 import {EntryForm,today} from './forms';
 import {TransactionEntry} from './transaction-entry';
 import {FileButtons,RecordDetail,Records,kindName} from './records';
 import {paymentExpenseCode} from '../domain/payment-expenses';
 import {accountActivity} from '../domain/account-activity';
+import {RevalueAccount} from './revalue-account';
 import type {InlineSave} from './record-picker';
 
 type Props={record:Event;events:Event[];busy:boolean;save:InlineSave;close:()=>void;launch:(kind:string,id:string)=>void};
@@ -19,7 +20,7 @@ export function ManageRecord({record,events,busy,save,close,launch}:Props){
   const activeParents=new Set(categoryOptions(events,r.kind==='sale-category').map(category=>category.value));
   const used=related.length>0,linked=related.filter(e=>!isAudit(e)&&e.parentDeposit!==r.id),draft=r.kind==='draft',posted=!!r.journal||r.kind==='deposit';
   const textType=kindName(r.kind).toLowerCase(),canDelete=(directory||editable||draft||r.kind==='match')&&!used;
-  const canEdit=directory||(editable&&!used)||(posted&&!r.parentDeposit&&r.kind!=='invoice'&&!linked.length);
+  const canEdit=directory||(editable&&!used)||(posted&&!r.parentDeposit&&!['invoice','cash-revaluation'].includes(r.kind)&&!linked.length);
   const corrections=events.filter(e=>e.id!==r.id&&e.parentDeposit!==r.id);
   const stop=()=>{setStep('view');setReason('');};
   const change:InlineSave=async(kind,values,file,stay)=>{
@@ -39,6 +40,7 @@ export function ManageRecord({record,events,busy,save,close,launch}:Props){
             {canEdit&&btn(posted?'Edit entry':'Edit','edit','primary')}
             {draft&&activeDraft(events,r)&&<button className="primary" onClick={()=>launch('custom-invoice',r.id)}>Edit draft</button>}
             {r.kind==='invoice'&&openAmount(events,r)>0n&&<button className="secondary" onClick={()=>launch('credit',r.id)}>Reduce invoice amount</button>}
+            {r.kind==='account'&&asCurrency(r)!==workspaceCurrency(events)&&btn('Update book value','revalue')}
             {posted&&!linked.length&&btn(r.kind==='invoice'?'Void invoice':'Undo entry','undo','danger-button')}
           </>}
           {r.kind==='sale'&&refundableSaleAmount(events,r)>0n&&<button className="secondary" onClick={()=>launch('sale-refund',r.id)}>Record sale refund</button>}
@@ -52,7 +54,7 @@ export function ManageRecord({record,events,busy,save,close,launch}:Props){
       <RecordDetail record={r} events={events} onAction={launch} showManage={false}/>
       {r.kind==='account'&&<details className="numbers"><summary>Download account movements</summary><p>Includes each entry's account amount, recorded book value and rate through today so you can check the balance.</p><FileButtons table={accountActivity(events,r,today())}/></details>}
       {linked.length>0&&<section><h3>Linked entries</h3><Records events={events} rows={linked} withSearch={linked.length>8}/></section>}
-    </>:step==='edit'?<>
+    </>:step==='revalue'?<RevalueAccount account={r} events={events} busy={busy} save={save} cancel={stop}/>:step==='edit'?<>
       {directory?<form className="entry-form" onSubmit={e=>{e.preventDefault();void change(r.kind,{title:name,detail,partnerRole,currency,parentCategory});}}>
         <div className="fields"><label>{r.kind==='account'?'Account name':'Name'}<input required maxLength={r.kind==='document'?160:200} value={name} onChange={e=>setName(e.target.value)}/></label>
         {r.kind==='account'&&<label>Currency<select disabled={used} value={currency} onChange={e=>setCurrency(e.target.value as typeof currency)}>{currencies.map(c=><option key={c}>{c}</option>)}</select>{used&&<small>Existing payments use this currency.</small>}</label>}

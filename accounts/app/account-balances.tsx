@@ -2,7 +2,7 @@
 import {useEffect,useState} from 'react';
 import {asCurrency,balance,cashCode,currencies,workspaceCurrency,type Event} from '../domain/books';
 import {formatMinor,parseRate,type Currency} from '../domain/accounting/money';
-import {estimateAccountValue} from '../domain/account-values';
+import {estimateAccountValue,hasBackdatedCashChange} from '../domain/account-values';
 import type {ReportTable} from '../domain/files/table';
 import {AmountInput} from './amount-input';
 import {DataTable} from './records';
@@ -16,6 +16,7 @@ export function AccountBalances({events,accounts,table,onRow,asOf}:{events:Event
   useEffect(()=>{try{sessionStorage.setItem(storageKey,JSON.stringify(rates));}catch{/* Estimates still work without browser storage. */}},[storageKey,rates]);
   const through=events.filter(e=>e.date<=asOf);
   const foreign=[...new Set(accounts.map(asCurrency).filter(c=>c!==base))];
+  const historicalReview=accounts.filter(a=>asCurrency(a)!==base&&hasBackdatedCashChange(through,a.id));
   const amounts=accounts.map(account=>{
     const currency=asCurrency(account),native=balance(through,cashCode(account.id),currency),book=balance(through,cashCode(account.id));
     return {currency,native,book,estimated:estimateAccountValue(native,currency,base,rates[currency]??'')};
@@ -34,6 +35,7 @@ export function AccountBalances({events,accounts,table,onRow,asOf}:{events:Event
         {invalid&&<small role="alert">Enter a positive exchange rate.</small>}</label>;
     })}</div><p className="account-rate-note">You enter these rates for estimates; they stay in this browser tab, do not update automatically and do not change saved transactions.</p></>}
     {amounts.some(a=>a.currency!==base&&a.native===0n&&a.book!==0n)&&<p className="alert" role="status">A foreign-currency account has a recorded book value even though its balance is zero. Review its transactions before changing the books.</p>}
+    {historicalReview.length>0&&<p className="alert" role="status">Earlier entries were added or reversed after later movements in {historicalReview.map(a=>a.title).join(', ')}. Historical exchange gains and losses may need review; updating today’s book value does not recalculate earlier entries.</p>}
     <DataTable table={estimate} onRow={onRow}/>
     <details className="numbers"><summary>View recorded book values</summary><p>These values come from recorded transactions. The difference compares your estimate with the book value; no entries are changed.</p><DataTable table={recorded} onRow={onRow}/></details>
   </section>;

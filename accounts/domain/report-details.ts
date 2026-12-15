@@ -81,7 +81,7 @@ export function detailReport(all:Event[],selected:Event[],name:string,o:ReportOp
     else for(const code of codes.filter(k=>name!=='Cash movements'||k.startsWith('cash/'))){section(accountName(all,code));
       const earlier=selected.filter(e=>e.date<o.from&&e.journal?.some(l=>l.account_id===code));let running=balance(earlier,code);
       row(['','Opening balance','','',fmt(running)],earlier);
-      for(const e of period)for(const l of e.journal??[])if(l.account_id===code){running+=signed(l);row([e.date,e.number??e.title,fmt(l.side==='debit'?l.functional_minor:0n),fmt(l.side==='credit'?l.functional_minor:0n),fmt(running)],[e]);}
+      for(const e of period)for(const l of e.journal??[])if(l.account_id===code){running+=signed(l);row([e.date,(e.number??e.title)+(l.valuation_only?' · book value adjustment':''),fmt(l.side==='debit'?l.functional_minor:0n),fmt(l.side==='credit'?l.functional_minor:0n),fmt(running)],[e]);}
       row(['','Closing balance','','',fmt(running)],selected.filter(e=>e.date<=o.to&&e.journal?.some(l=>l.account_id===code)),'subtotal');}
   }else if(name==='Sales register'||name==='Expense register'){
     t.headings=['Date','Type','Name or number','Client / supplier','Currency','Amount'];const kinds=name==='Sales register'?saleKinds:expenseKinds;

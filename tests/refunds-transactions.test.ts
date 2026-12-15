@@ -56,7 +56,8 @@ test('a USD refund can be paid from a PKR bank account using the actual refund r
   assert.equal(refund.currency,'USD');assert.equal(refund.accountRate,'270');
   assert.equal(refund.journal?.find(l=>l.account_id===cashCode(bank.id))?.amount_minor,'5400000');
   assert.equal(balance(b.events,cashCode(bank.id),'PKR'),7585000n);
-  assert.equal(financials(b.events).income,30000n);assert.equal(financials(b.events).expenses,1000n);
+  assert.equal(financials(b.events).income,30000n);assert.equal(financials(b.events).map.get('fees'),1000n);
+  assert.equal(financials(b.events).map.get('fx-loss'),377n);assert.equal(financials(b.events).expenses,1377n);
   assert.equal(editValues(refund,b.events).accountRate,'270');
   const statement=b.save('statement',{date:'2026-08-06',account:bank.id,status:'out',amount:'54000',reference:'Refund'});
   b.save('match',{date:'2026-08-06',target:statement.id,destination:refund.id});

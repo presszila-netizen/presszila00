@@ -1,4 +1,4 @@
-import {cashCode,workspaceCurrency,type Event} from './books';
+import {asCurrency,cashCode,workspaceCurrency,type Event} from './books';
 import {formatMinor} from './accounting/money';
 import {typeLabel} from './reports';
 import type {Cell,ReportTable} from './files/table';
@@ -12,8 +12,9 @@ export function accountActivity(events:Event[],account:Event,through:string):Rep
       if(line.account_id!==code)continue;
       const sign=line.side==='debit'?1n:-1n;
       const kind=event.kind==='voided-entry'?'Voided '+typeLabel(event.originalKind??'entry'):event.kind==='entry-reversal'?'Reversal':typeLabel(event.kind);
-      items.push({date:event.date,order,row:[event.date,kind,event.title,event.reference??'',names.get(event.party??'')??'',line.side==='debit'?'In':'Out',line.currency,
-        {decimal:formatMinor(sign*BigInt(line.amount_minor),line.currency)},{decimal:formatMinor(sign*BigInt(line.functional_minor),base)},line.rate_source]});
+      const c=line.valuation_only?asCurrency(account):line.currency;
+      items.push({date:event.date,order,row:[event.date,kind,event.title,event.reference??'',names.get(event.party??'')??'',line.valuation_only?'Book value only':line.side==='debit'?'In':'Out',c,
+        {decimal:formatMinor(line.valuation_only?0n:sign*BigInt(line.amount_minor),c)},{decimal:formatMinor(sign*BigInt(line.functional_minor),base)},line.rate_source]});
     }
   });
   items.sort((a,b)=>b.date.localeCompare(a.date)||b.order-a.order);

@@ -46,7 +46,7 @@ export function RecordDetail({record:r,events,onInvoiceCost,onAction,showManage=
     {r.splits&&<div className="scroll"><table><thead><tr><th>Category</th><th>Amount</th></tr></thead><tbody>{r.splits.map((line,i)=><tr key={i}><td>{['sale','expense','bill'].includes(r.kind)?categoryLabel(events,r.kind==='sale',line.category):line.category}</td><td>{money(line.amount,asCurrency(r))}</td></tr>)}</tbody></table></div>}
     {r.items&&<InvoiceDetails doc={r} events={events} action={action}/>}
     {r.journal&&<details><summary>See the accounting entry</summary><div className="scroll"><table><thead><tr><th>Account</th><th>Side</th><th>Original</th><th>Functional</th></tr></thead><tbody>
-      {r.journal.map((l,i)=><tr key={i}><td>{accountName(events,l.account_id)}</td><td>{l.side}</td><td>{money(l.amount_minor,l.currency)}</td><td>{money(l.functional_minor,workspaceCurrency(events))}</td></tr>)}</tbody></table></div></details>}
+      {r.journal.map((l,i)=><tr key={i}><td>{accountName(events,l.account_id)}</td><td>{l.side}</td><td>{l.valuation_only?'Book value only':money(l.amount_minor,l.currency)}</td><td>{money(l.functional_minor,workspaceCurrency(events))}</td></tr>)}</tbody></table></div></details>}
     {r.kind==='document'&&<a className="subbutton" download href={bookUrl('/api/documents?id='+encodeURIComponent(r.id),company)}>Download private file</a>}
   </div>;
 }

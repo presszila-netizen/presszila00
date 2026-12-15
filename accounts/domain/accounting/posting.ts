@@ -12,6 +12,8 @@ export interface PostingLine {
   rate_date: string;
   rate_source: string;
   memo?: string;
+  /** A reporting-currency book adjustment, not money entering or leaving the account. */
+  valuation_only?: boolean;
 }
 export interface JournalRequest {
   companyId: string;
