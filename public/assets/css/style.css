@@ -700,21 +700,3 @@ main:focus{outline:none}
   html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   .faq::details-content{transition:none!important}
 }
-
-/* Fortune archive */
-.cover-showcase{background:var(--paper-soft)}
-.cover-showcase .section-heading p{max-width:43ch;color:var(--muted)}
-.cover-rack{display:grid;grid-template-columns:repeat(3,1fr);align-items:end;gap:6%;padding:3% 5%}
-.archive-issue{display:grid;gap:32px;text-align:center}
-.archive-issue img{width:100%;height:auto;box-shadow:0 2px 0 #b9b6ad,0 4px 0 #efede8,0 16px 26px #101c332b}
-.archive-issue:first-child img{transform:rotate(-3deg)}
-.archive-issue:last-child img{transform:rotate(3deg)}
-.archive-issue span{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600}
-.archive-issue svg{width:16px;height:16px;color:var(--accent)}
-.archive-issue:is(:hover,:focus-visible) span,.cover-credit a{text-decoration:underline;text-underline-offset:4px}
-.cover-credit{text-align:center;color:var(--muted);font-size:14px;line-height:1.9;margin-top:28px}
-@media(max-width:720px){
-  .cover-rack{grid-template-columns:min(86%,310px);justify-content:center;gap:44px;padding-block:14px}
-  .archive-issue{gap:24px}
-}
-@media(min-width:721px) and (max-width:960px){.archive-issue span{font-size:13px;gap:4px}}

@@ -13,26 +13,6 @@ add('index.html','Digital PR & Branding Agency | PRESSZILA','PRESSZILA helps bra
   ${publicationSlider()}
   <section class="section services-section"><div class="container"><div class="section-heading" data-reveal><div>${eyebrow('THE RIGHT KIND OF ATTENTION')}<h2>Visibility with<br><em>something to say.</em></h2></div><div><p>A clear point of view. A story with substance. A thoughtful way to get it out into the world.</p><a class="text-link" href="/solutions.html">Explore all services ${arrow}</a></div></div>${serviceRows()}</div></section>
   <section class="perspective-section"><div class="container perspective-grid"><div class="perspective-art" aria-hidden="true">${editorialPhoto('story','','perspective-photo')}<div class="perspective-top"><span>THE PRESSZILA PERSPECTIVE</span><span>↗</span></div><div class="perspective-statement">GOOD<br>STORIES<br><span>OPEN</span><br>DOORS<span class="blue-period">.</span></div><span class="perspective-star">${star}</span><div class="perspective-bottom">LESS NOISE. MORE MEANING.</div></div><div class="perspective-copy" data-reveal>${eyebrow('WHY PRESSZILA')}<h2>Built around<br>your <em>point of view.</em></h2><p>Your work deserves a clear story and a considered platform. We connect brand thinking with editorial craft to help you communicate with purpose.</p><div class="value-list"><div><span>01</span><div><h3>Clarity comes first.</h3><p>Start with your goals, your audience, and what makes your perspective relevant.</p></div></div><div><span>02</span><div><h3>Substance makes the story.</h3><p>Build on real expertise and a narrative that gives people a reason to care.</p></div></div><div><span>03</span><div><h3>Relevance guides the reach.</h3><p>Explore media opportunities that make sense for your story and the people you want to reach.</p></div></div></div><a class="text-link" href="/about.html">Meet PRESSZILA ${arrow}</a></div></div></section>
-  <section class="section cover-showcase" aria-labelledby="cover-heading">
-    <div class="container">
-      <div class="section-heading" data-reveal>
-        <div>${eyebrow('FROM THE ARCHIVES')}<h2 id="cover-heading">Fortune’s <em>first year.</em></h2></div>
-        <p>Three covers from 1930 show how artist Walter Buehr pictured American industry. These historical examples imply no Presszila placement, partnership or endorsement.</p>
-      </div>
-      <div class="cover-rack" data-reveal>
-        ${[
-          ['05','May',519,615,'A logging crew among towering trees'],
-          ['08','August',520,641,'Typewriter keys against a pink skyline'],
-          ['10','October',516,640,'Workers harvesting fruit in an orchard']
-        ].map(([id,month,width,height,alt]) => `
-          <a class="archive-issue" href="https://www.printspast.com/selected-print-sc.asp?PrintID=602030${id}&amp;Return=fortune-magazine-covers.htm">
-            <img src="/assets/images/fortune-1930-${id}.jpg" alt="${alt}" width="${width}" height="${height}" loading="lazy" decoding="async">
-            <span>Fortune · ${month} 1930 ${diagonal}</span>
-          </a>`).join('')}
-      </div>
-      <p class="cover-credit">Scans via <a href="https://www.printspast.com/fortune-magazine-covers.htm">Prints Past</a> · <a href="https://fortune.com/article/fortune-magazine-covers-1930/">Explore Fortune’s 1930 archive</a></p>
-    </div>
-  </section>
   ${processSection()}
   ${impactSection()}
   ${testimonialsSection()}
