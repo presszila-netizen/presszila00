@@ -701,27 +701,20 @@ main:focus{outline:none}
   .faq::details-content{transition:none!important}
 }
 
-/* Presszila concept covers retain their print palette in both themes. */
+/* Fortune archive */
 .cover-showcase{background:var(--paper-soft)}
-.cover-showcase .section-heading p{max-width:40ch;color:var(--muted)}
-.cover-rack{display:flex;justify-content:center;gap:4%;padding:3% 0}
-.issue{
-  position:relative;isolation:isolate;container-type:inline-size;
-  width:28%;aspect-ratio:3/4;background:#142238;color:#fffefa;
-  box-shadow:0 2px 0 #b9b6ad,0 4px 0 #efede8,0 18px 32px #101c3333;
+.cover-showcase .section-heading p{max-width:43ch;color:var(--muted)}
+.cover-rack{display:grid;grid-template-columns:repeat(3,1fr);align-items:end;gap:6%;padding:3% 5%}
+.archive-issue{display:grid;gap:32px;text-align:center}
+.archive-issue img{width:100%;height:auto;box-shadow:0 2px 0 #b9b6ad,0 4px 0 #efede8,0 16px 26px #101c332b}
+.archive-issue:first-child img{transform:rotate(-3deg)}
+.archive-issue:last-child img{transform:rotate(3deg)}
+.archive-issue span{display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600}
+.archive-issue svg{width:16px;height:16px;color:var(--accent)}
+.archive-issue:is(:hover,:focus-visible) span,.cover-credit a{text-decoration:underline;text-underline-offset:4px}
+.cover-credit{text-align:center;color:var(--muted);font-size:14px;line-height:1.9;margin-top:28px}
+@media(max-width:720px){
+  .cover-rack{grid-template-columns:min(86%,310px);justify-content:center;gap:44px;padding-block:14px}
+  .archive-issue{gap:24px}
 }
-.issue:first-child{transform:rotate(-4deg);background:#b73222}
-.issue:nth-child(2){transform:translateY(-4%);background:#075fca}
-.issue:last-child{transform:rotate(4deg);background:#f8f7f3;color:#192334}
-.issue-photo{position:absolute;bottom:0;width:100%;height:74%;object-fit:cover;z-index:-2}
-.issue:last-child img{object-position:32% center}
-.issue::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#0003,transparent 2%,#fff3 3%,transparent 5%),linear-gradient(transparent 54%,#081020eb);z-index:-1}
-.issue span,.issue b{display:block;text-align:center}
-.issue span{padding-top:4cqw;font-size:3.4cqw;letter-spacing:.18em;font-weight:700}
-.issue b{font:400 24cqw/1.2 var(--serif);letter-spacing:-.065em}
-.issue strong{position:absolute;bottom:6%;left:8%;width:80%;color:white;font:italic 14cqw/.96 var(--serif);letter-spacing:-.04em}
-@media(max-width:680px){
-  .cover-rack{flex-direction:column;align-items:center;gap:36px;padding-block:20px}
-  .issue{width:min(77%,310px)}
-  .issue:nth-child(2){transform:none}
-}
+@media(min-width:721px) and (max-width:960px){.archive-issue span{font-size:13px;gap:4px}}

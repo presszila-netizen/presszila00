@@ -16,18 +16,21 @@ add('index.html','Digital PR & Branding Agency | PRESSZILA','PRESSZILA helps bra
   <section class="section cover-showcase" aria-labelledby="cover-heading">
     <div class="container">
       <div class="section-heading" data-reveal>
-        <div>${eyebrow('THE PRESSZILA EDIT')}<h2 id="cover-heading">Cover <em>stories.</em></h2></div>
-        <p>Three magazine cover concepts by Presszila. These mockups illustrate possible stories and do not represent published placements.</p>
+        <div>${eyebrow('FROM THE ARCHIVES')}<h2 id="cover-heading">Fortune’s <em>first year.</em></h2></div>
+        <p>Three covers from 1930 show how artist Walter Buehr pictured American industry. These historical examples imply no Presszila placement, partnership or endorsement.</p>
       </div>
       <div class="cover-rack" data-reveal>
-        ${[['creator','Finding your voice'],['launch','Leading the room'],['journal','Inside the newsroom']].map(([photo,title],i) => `
-          <div class="issue">
-            ${editorialPhoto(photo,'','issue-photo')}
-            <span>PRESSZILA &nbsp; / &nbsp; CONCEPT 0${i+1}</span>
-            <b>The Edit</b>
-            <strong>${title}</strong>
-          </div>`).join('')}
+        ${[
+          ['05','May',519,615,'A logging crew among towering trees'],
+          ['08','August',520,641,'Typewriter keys against a pink skyline'],
+          ['10','October',516,640,'Workers harvesting fruit in an orchard']
+        ].map(([id,month,width,height,alt]) => `
+          <a class="archive-issue" href="https://www.printspast.com/selected-print-sc.asp?PrintID=602030${id}&amp;Return=fortune-magazine-covers.htm">
+            <img src="/assets/images/fortune-1930-${id}.jpg" alt="${alt}" width="${width}" height="${height}" loading="lazy" decoding="async">
+            <span>Fortune · ${month} 1930 ${diagonal}</span>
+          </a>`).join('')}
       </div>
+      <p class="cover-credit">Scans via <a href="https://www.printspast.com/fortune-magazine-covers.htm">Prints Past</a> · <a href="https://fortune.com/article/fortune-magazine-covers-1930/">Explore Fortune’s 1930 archive</a></p>
     </div>
   </section>
   ${processSection()}
